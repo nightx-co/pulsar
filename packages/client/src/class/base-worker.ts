@@ -39,6 +39,11 @@ export abstract class BaseWorker<TOptions extends BaseOptions = BaseOptions> {
         this.options.removeOnComplete = this.options.removeOnComplete ?? true;
         this.options.removeOnFail = this.options.removeOnFail ?? false;
 
+        const apiKey = typeof this.options?.apiKey === "string" ? this.options.apiKey.trim() : "";
+        if (!apiKey) {
+            throw new Error(`[Worker] apiKey is required (got ${String(this.options?.apiKey)}). Check your env variable name.`);
+        }
+
         const { concurrency } = this.options;
         if (!Number.isInteger(concurrency) || concurrency < 1) {
             throw new RangeError(`Worker option "concurrency" must be a positive integer (received ${concurrency}).`);

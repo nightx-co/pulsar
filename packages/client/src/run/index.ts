@@ -37,20 +37,20 @@ healthCheck()
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
 //const apiKey = '7PN8SKr2gH7zcZXN4D7SxaVkZJrRomsB4Nm9kwdu0ICKQ3euiWv96w0t2JfzhqZUTiZzUKVxdHpGUnUyhlPGBM1oe1CGfQgfrGfVYfrMeT7Aj8SV5GylMBma5jeEap24';
 
-// new Worker('order_processing_queue',
-//     async (job) => {
-//         await job.ack(false);
-//     },
-//     {
-//         removeOnFail : false,
-//         removeOnComplete : true,
-//         storage : unifiedStorage,
-//         concurrency : 1,
-//         wsConnectionString : PULSAR_SOCKET_URL,
-//         apiKey,
-//         reconnectionDelay : 2000
-//     }
-// )
+new Worker('q_6',
+    async (job) => {
+        job.ack(true);
+    },
+    {
+        removeOnFail : false,
+        removeOnComplete : true,
+        storage : unifiedStorage,
+        concurrency : 1,
+        wsConnectionString : 'http://localhost:4501',
+        apiKey,
+        reconnectionDelay : 2000
+    }
+)
 
 // new Worker('q_5',
 //     async (job) => {
@@ -84,7 +84,7 @@ const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx
     AND SENDING 200 RIGHT AWAY SOLVES UNNESSECERY REQUEST.
 */
 
-
+/*
 Bun.serve({
     port: 3001,
     fetch: handler,
@@ -148,3 +148,4 @@ async function handler2(request : Request) : Promise<Response> {
         { status: 200 },
     )
 }
+*/
