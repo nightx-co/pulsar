@@ -3,31 +3,13 @@ title: Introduction
 description: Learn what Pulsar is, how it scales, and how it provides runtime-aware queue processing across serverless and persistent platforms.
 ---
 
-# What is Pulsar?
+## What is Pulsar?
 
-**Pulsar** is a runtime-flexible **job orchestration and messaging pooler engine for PGMQ**.
+**A runtime-flexible messaging poller and orchestration engine for PostgreSQL and PGMQ**
 
-Pulsar is **not a messaging queue by itself**. It uses **PostgreSQL Message Queue (PGMQ)** as its underlying queue system and provides the execution layer that continuously manages how those queues are processed.
+Pulsar is an open-source orchestration and polling layer that sits on top of PostgreSQL and [PGMQ](https://github.com/tembo-io/pgmq) (PostgreSQL Message Queue). It is not a message broker or queue itself—**PGMQ** stores and manages the messages, while **Pulsar** handles when queues get polled, how much work runs at once, how jobs get dispatched and how execution resumes across different compute environments.
 
-PGMQ is responsible for storing and managing the messages. Pulsar is responsible for operating the workers around those queues — deciding when queues should be processed, how much work can be handled, how jobs are dispatched, and how processing continues across different runtime environments.
-
-Pulsar uses PostgreSQL and its database-side functions, triggers, and related mechanisms to coordinate queue processing with PGMQ.
-
-This allows developers to use PGMQ without having to build the entire queue-processing lifecycle themselves.
-
-<Cards>
-  <Card title="Quickstart" href="/docs/getting-started/quickstart">
-    Install Pulsar and run your first queue.
-  </Card>
-
-  <Card title="Deployment" href="/docs/deployments/overview">
-    Deploy Pulsar across Vercel, AWS Lambda, Supabase, Cloudflare, and more.
-  </Card>
-
-  <Card title="Runtimes" href="/docs/runtimes/overview">
-    Choose between serverless and persistent execution modes.
-  </Card>
-</Cards>
+To coordinate queue processing with PGMQ, Pulsar relies on PostgreSQL primitives such as database side functions and triggers alongside its own worker coordination and tick engine. That lets you run the same queue processing model across persistent servers, containers, serverless functions and V8 isolates without hand rolling runtime specific polling loops, locking or lifecycle code while keeping your database, queues and business logic in your own hands.
 
 ## Features
 
@@ -45,19 +27,22 @@ Pulsar therefore does not replace PGMQ. **It operates PGMQ.**
 
 ## Performance & Efficiency
 
-Pulsar is engineered for low-latency job dispatch and lightweight database overhead:
+Pulsar pairs lightweight polling and database coordination with failure-containment and controlled pause/resume mechanisms to protect compute, database, and network resources under load or bad data:
 
 - **Optimized Database Queries:** Batched message claims and efficient state transitions minimize round-trips to keep PostgreSQL load negligible.
 - **Sub-Millisecond Lock Coordination:** Uses database-level advisory locking to coordinate processing across workers with zero lock-contention latency.
 - **Minimal Footprint:** Optimized memory utilization makes Pulsar fast enough for cold-starting V8 edge isolates while maintaining high throughput in high-density container environments.
+- **Circuit Breaker State Machine:** Tracks consecutive dispatch failures per queue and opens the circuit once a threshold is reached, blocking tick execution (no database queries or Redis commands) until a `next_open_at` cooldown elapses and a health check transitions it through half-open back to closed—preventing ghost worker accumulation and engine stalls when consumers fail.
+- **Exponential Backoff & Sequential Fallback:** Shifts failing dispatches from concurrent bursts to sequential retries with exponential spacing, avoiding retry storms and wasted latency against degraded consumers.
+- **Adaptive Idle Throttling (`stateTransitionPolicy`):** Watches for sustained quiet stretches (defaulting to 10 consecutive empty ticks) and automatically drops an inactive queue into a lower-frequency polling profile (`RELAXED` by default, or `ULTRA_EFFICIENT` / custom intervals). This cuts unnecessary database reads, storage/API calls, and CPU wakeups when nothing is queued, then snaps back to the queue's normal active timing as soon as new work arrives.
 
 ## Deployment & Platform Support
 
-Pulsar is platform-agnostic and runtime-aware. It adapts its engine lifecycle to match the execution model of your target platform.
+Pulsar is platform agnostic and runtime aware. It adapts its engine lifecycle to match the execution model of your target platform.
 
-You can deploy Pulsar across virtually any modern hosting service:
+You can deploy Pulsar across major hosting service:
 
-- **Serverless & Edge Platforms:** Vercel, Netlify, AWS Lambda, Supabase Edge Functions, Cloudflare Workers / Functions
+- **Serverless & Edge Platforms:** Vercel, Netlify, AWS Lambda, Supabase Edge Functions
 - **Persistent Server Runtimes:** Node.js, Deno, Bun, Docker, VPS, or cloud instances (AWS EC2/ECS, Fly.io, Railway, GCP)
 
 Whether constrained by serverless execution limits or running continuously on dedicated servers, Pulsar handles execution boundaries safely without sacrificing message guarantees.
@@ -72,22 +57,18 @@ Your application provides the business logic.
 
 It eliminates the complex boilerplate required to run production queues in modern architectures. By handling polling, event activation, concurrency coordination, HTTP/async dispatching, distributed locking, and platform adaptation automatically, Pulsar gives you an enterprise job engine on top of your existing PostgreSQL database.
 
-## Next steps
+---
 
 <Cards>
-  <Card title="Install Pulsar" href="/docs/getting-started/installation">
-    Install the SDK and review its requirements.
+  <Card title="Quickstart" href="/docs/getting-started/quickstart">
+    Install Pulsar and run your first queue.
   </Card>
 
-  <Card title="Run your first queue" href="/docs/getting-started/quickstart">
-    Create a queue configuration and start processing jobs.
+  <Card title="Deployment" href="/docs/deployments/overview">
+    Deploy Pulsar across Vercel, AWS Lambda, Supabase, Cloudflare, and more.
   </Card>
 
-  <Card title="Deployments" href="/docs/deployments/overview">
-    Learn how to deploy on Vercel, AWS Lambda, Supabase, Cloudflare, and more.
-  </Card>
-
-  <Card title="Choose a runtime" href="/docs/runtimes/overview">
-    Deploy Pulsar in a serverless or persistent environment.
+  <Card title="Runtimes" href="/docs/runtimes/overview">
+    Choose between serverless and persistent execution modes.
   </Card>
 </Cards>

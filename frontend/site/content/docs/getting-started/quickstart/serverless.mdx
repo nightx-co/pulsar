@@ -1,6 +1,6 @@
 ---
 title: Serverless
-description: Set up Pulsar in stateless, timeout-constrained serverless environments like AWS Lambda, Vercel Functions, or Google Cloud Functions.
+description: Set up Pulsar in stateless, timeout constrained serverless environments.
 ---
 
 import { Cards, Card } from 'fumadocs-ui/components/card';
@@ -14,126 +14,263 @@ Learn how to configure Pulsar for stateless **Serverless VM** execution environm
 ---
 
 <Steps>
-  <Step>
-    ### Define Your Queues
+    <Step>
+        ### Import Pulsar Core and Storage Modules
 
-    Define your queues in a dedicated `queues.ts` file. In Serverless VM environments, you can configure polling profiles and consumer options matched to your function setup.
+        Import the main `Pulsar` engine along with the required storage drivers and unified storage abstractions.
 
-    ```typescript title="src/queues.ts"
-    import { createQueue } from "@pulsar";
+        ```typescript title="src/setup.ts"
+        import { Pulsar, PulsarRuntime } from "@nightx.co/pulsar";
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
+        ```
+    </Step>
 
-    export const Queue1 = createQueue({
-      queue: "q_1",
-      type: "STANDARD",
-      concurrency: 10,
-      cycleTickLimit: 10,
-      maxJobsPerTick: 1000,
-      n: 1,
-      sleep: 10,
-      // String presets: REALTIME | STANDARD | RELAXED | ULTRA_EFFICIENT | BALANCED | CUSTOM
-      profile: "REALTIME",
-      // Pooler strategy: interval-driven-pooler | event-driven-pooler
-      pooler: "interval-driven-pooler",
-      consumer: {
-        type: "http",
-        url: "http://localhost:9999/test-f",
-        headers: {
-          Authorization: `Bearer ${process.env.SUPABASE_ANON_KEY}`,
-        },
-      },
-    });
-    ```
-  </Step>
+    <Step>
+        ### Initialize Storage and Drivers
 
-  <Step>
-    ### Configure Storage & Drivers
+        Configure your primary PostgreSQL driver and an optional Redis cache driver. Combine them using `PulsarUnifiedStorage`.
 
-    In `setup.ts`, initialize the storage drivers and combine them using `PulsarUnifiedStorage`.
+        ```typescript title="src/setup.ts"
+        // Required : PostgreSQL driver for persistent state and message queue storage
+        const postgresDriver = new PostgresDriver({
+            connectionString: "postgresql://postgres:password@localhost:5432/postgres",
+            connectionProtocol: "transactional",
+        })
 
-    ```typescript title="src/setup.ts"
-    import { Queue1, Queue2, Queue3 } from "./queues.ts";
-    import { Pulsar, PulsarRuntime } from "@pulsar";
-    import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from "@pulsar/storage";
-    import { createPulsarRequestHandler, type GetEngine } from "@pulsar/server";
+        // Optional : Redis cache driver for high throughput and reduce database load
+        const cacheStorage = new RedisDriver({
+            connectionProtocol: "http",
+            token : 'example_token',
+            url : 'http://127.0.0.1:8079'
+        })
 
-    const cacheStorage = new RedisDriver({
-      protocol: "tcp",
-      keyPrefix: "pulsar",
-      connectionString: "host.docker.internal:6379",
-    });
+        const unifiedStorage = new PulsarUnifiedStorage({
+            cache: cacheStorage,
+            db: postgresDriver,
+            strategy: "AUTO",
+        })
+        ```
 
-    const postgresDriver = new PostgresDriver({
-      connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres",
-      unloggedTableSchema: "pulsar_engine",
-    });
+        <Callout type="info" title="Redis is Optional but recommended">
+            Redis caching is optional. To learn more about how caching strategies work, see the [Unified Storage System](/docs/core-concepts/unified-storage) documentation.
+        </Callout>
+    </Step>
 
-    const unifiedStorage = new PulsarUnifiedStorage({
-      cache: cacheStorage,
-      db: postgresDriver,
-      strategy: "AUTO",
-    });
-    ```
-  </Step>
+    <Step>
+        ### Define Your Queues
 
-  <Step>
-    ### Create Engine Factory with Timeout Controls
+        You can create your queue configurations inside a dedicated queue file (e.g., `queue.ts`).
 
-    Define your `getEngine` factory using `PulsarRuntime.SERVERLESS_VM` and explicitly pass `timeoutMs` to guarantee the engine stops cleanly before the serverless host terminates.
+        ```typescript title="src/queue.ts"
+        import { createQueue } from "@nightx.co/pulsar";
 
-    ```typescript title="src/setup.ts"
-    const getEngine = ({ instanceId, lockKey }: GetEngine) => {
-      const engine = new Pulsar({
-        runtime: PulsarRuntime.SERVERLESS_VM,
-        timeoutMs: 15000, // 15-second execution boundary
-        storage: unifiedStorage,
-        queues: [Queue1, Queue2, Queue3],
-        swarmConfig: {
-          maxGlobalConcurrency: 1,
-          globalMaxJobsPerTick: 100_000,
-        },
-        engine: {
-          selfURL: "[http://host.docker.internal:9999/process-job](http://host.docker.internal:9999/process-job)",
-          selfInvocationMethod: "auto_using_pgnet",
-          selfInvocationIntervalSec: 5,
-          healthCheckIntervalSec: 15,
-          cycleTickLimit: 1000,
-          tickConcurrency: "sequential",
-          lockKey,
-          instanceId,
-        },
-      });
+        export const orderQueue = createQueue({
+            queue: "order_processing",
+            type: "STANDARD",
+            concurrency: 10,
+            cycleTickLimit: 10,
+            maxJobsPerTick: 1000,
+            n: 10,
+            sleep: 10,
+            profile: "STANDARD",
+            pooler: "interval-driven-pooler",
+            stateTransitionPolicy : {
+                enabled : true,
+                idleThresholdTicks : 5,
+                idleTimingProfile : "BALANCED"
+            },
+            interventionPolicy : "inherit",
+            consumer: {
+                type: "http",
+                url : 'https://consumer.lambda-url.us-east-1.on.aws',
+                headers: {
+                    // Always use 'Event' for AWS Lambda so invocation runs asynchronously (fire-and-forget) for the consumer.
+                    // On edge runtimes, use waitUntil instead to keep background work alive after responding.
+                    'X-Amz-Invocation-Type': 'Event',
+                }
+            },
+        })
+        ```
 
-      engine.installIntegrations([
-        // Add optional plugins/event integrations here
-      ]);
+        <Callout type="info">
+            For full options and parameter descriptions, check the [Queue Configurations](/docs/configurations/queue/concurrency) guide.
+        </Callout>
+    </Step>
 
-      return engine;
-    };
+    <Step>
+        ### Create Engine Factory with Timeout Controls
 
-    export const pulsarHandler = createPulsarRequestHandler({
-      unifiedStorage,
-      getEngine,
-    });
-    ```
+        Define your `getEngine` factory using `PulsarRuntime.SERVERLESS_VM` and explicitly pass `timeoutSec` to guarantee the engine stops cleanly before the serverless host terminates.
 
-    <Callout type="warn" title="Execution Timeout Matching">
-      Always set `timeoutMs` slightly below your cloud platform's function execution limit (e.g., set `timeoutMs: 12000` for a 15-second AWS Lambda timeout) to allow grace periods for state flushing.
-    </Callout>
-  </Step>
+        ```typescript title="src/setup.ts"
 
-  <Step>
-    ### Export Function Entry Point
+        const apiKey = process.env.PULSAR_API_KEY as string;
+        const instanceId = 'lambda-us-east-1';
 
-    Expose `pulsarHandler` inside your serverless function handler (e.g., Next.js API routes, AWS Lambda handlers, or standard HTTP web request handlers).
+        const getEngine = (instanceId : string) : Pulsar => {
+            return new Pulsar({
+                instanceId,
+                apiKey,
+                runtime : PulsarRuntime.SERVERLESS_VM,
+                storage : unifiedStorage,
+                timeoutSec : 30, // min 10s is requried
+                queues : [
+                    orderQueue,
+                ],
+                swarmConfig : {
+                    maxGlobalConcurrency : 100,
+                    globalMaxJobsPerTick : 100_000,
+                },
+                engine : {
+                    selfURL : "https://pulsar.lambda-url.us-east-1.on.aws",
+                    selfInvocationMethod : "auto_using_pgnet",
+                    selfInvocationIntervalSec : 5,
+                    selfRestartIntervalSec : 60,
+                    healthCheckIntervalSec : 15,
+                    cycleTickLimit : 1000,
+                    tickConcurrency : "sequential"
+                },
+                integrations : [PulsarLoggerIntegrations, PulsarEventsIntegrations],
+                logger : {
+                    log : console.log,
+                    error : console.error,
+                    warn : console.warn,
+                    debug : console.debug,
+                }
+            })
+        }
 
-    ```typescript title="src/index.ts"
-    import { pulsarHandler } from "./setup.ts";
+        export const requestHandler = createPulsarRequestHandler({
+            getEngine,
+            instanceId,
+            unifiedStorage,
+            apiKey
+        })
+        ```
+        
+        An API key is randomly generated for this instance (for example, as a random UUID or via an [online generator](https://generate-random.org/api-keys)). All consumers assigned to this instance must use this same API key.
 
-    export async function POST(req: Request) {
-      return await pulsarHandler.handle(req);
-    }
-    ```
-  </Step>
+        <Callout type="warn" title="Execution Timeout Matching">
+            Always set `timeoutSec` slightly below your cloud platform's function execution limit (e.g., set `timeoutSec: 14` for a 15 second AWS Lambda timeout) to allow grace periods for state flushing.
+            do not decrease it too low, as pulsar already handles runtime time aware execution with good accuricy
+        </Callout>
+    </Step>
+
+    <Step>
+        ### Export Function Entry Point
+
+        Expose `pulsarHandler` inside your serverless function handler (e.g., Next.js API routes, AWS Lambda handlers, or standard HTTP web request handlers).
+
+        ```typescript title="src/index.ts"
+        import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
+        import { requestHandler } from "./setup";
+
+        export const handler = async (event : APIGatewayProxyEvent) : Promise<APIGatewayProxyResult> => {
+            
+            const responsae = await requestHandler.handle(event as any);
+
+            if(responsae) {
+                return {
+                    statusCode: responsae.status,
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ message: responsae.message }),
+                }
+            }
+
+            return {
+                statusCode: 200,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ message: "Success" }),
+            }
+        }
+        ```
+    </Step>
+
+    <Step>
+        ### Initialize and Launch the Consumer
+
+        A Serverless runtime can only support HTTP consumers.
+
+        ### Supported Consumer Types
+
+        * **Serverless — HTTP Consumer**
+
+        <Callout type="warn" title="Shared Configuration Requirement">
+            Certain settings must match between the engine and the consumer, or the connection/execution will fail:
+
+            * **Storage configuration:** Must be identical on both the engine and the consumer. For example, if the engine uses a Redis driver but the consumer does not, the engine can stall because the consumer cannot deregister its worker IDs.
+            * **API keys:** Must match exactly on both sides.
+        </Callout>
+
+        ```typescript title="src/setup.ts"
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar-client/storage";
+        import { Worker } from "@nightx.co/pulsar-client/class";
+
+        const PULSAR_API_KEY = process.env.PULSAR_API_KEY as string;
+
+        const postgresDriver = new PostgresDriver({
+            connectionProtocol: "transactional",
+            connectionString : process.env.POSTGRES_CONNECTION_URL as string,
+        })
+         
+        const cacheStorage = new RedisDriver({
+            connectionProtocol: "http",
+            token : 'example_token',
+            url : 'http://127.0.0.1:8079'
+        })
+
+        const unifiedStorage = new PulsarUnifiedStorage({
+            cache : cacheStorage,
+            db : postgresDriver,
+            strategy : "AUTO",
+        })
+
+        const queue = "order_processing";
+
+        export const worker = new HttpWorker(queue, {
+            apiKey : API_KEY,
+            storage : unifiedStorage,
+            concurrency : 1,
+        })
+        ```
+
+        ### Wire Up the Handler
+
+        ```typescript title="index.ts"
+        import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
+        import { worker } from "./setup";
+
+        export const handler = async (event : APIGatewayProxyEvent) : Promise<APIGatewayProxyResult> => {
+            const path = event.path;
+
+            const response = await worker.handle(
+                event as any,
+                async (job) => {
+                    job.ack(true);
+                }
+            )
+
+            if(response) {
+                return {
+                    statusCode : response.status,
+                    headers : { "Content-Type": "application/json" },
+                    body: JSON.stringify({ message: response.message }),
+                }
+            }
+
+            return {
+                statusCode: 200,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ message: "Not Found" }),
+            }
+        }
+        ```
+
+        <Callout type="info">
+            For full options and parameter descriptions, check the [Consumer Configurations](/docs/configurations/engine/runtime) guide.
+        </Callout>
+    </Step>
+
 </Steps>
 
 ---

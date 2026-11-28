@@ -20,8 +20,8 @@ Pass `selfURL` inside the `engine` object when running in a serverless or isolat
 
 ```ts
 const engine = new Pulsar({
-  runtime: PulsarRuntime.SERVERLESS,
-  engine: {
-    selfURL: "[http://host.docker.internal:9999/process-job](http://host.docker.internal:9999/process-job)", // [!code highlight]
-  }
+    runtime: PulsarRuntime.SERVERLESS,
+    engine: {
+        selfURL: "host-endpoint", // [!code highlight]
+    }
 });

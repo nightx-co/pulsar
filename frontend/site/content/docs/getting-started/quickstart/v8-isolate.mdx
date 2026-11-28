@@ -1,6 +1,6 @@
 ---
 title: V8 Isolate
-description: Set up Pulsar in ephemeral V8 Isolate runtimes like Deno, Cloudflare Workers, or Supabase Edge Functions using request handlers.
+description: Set up Pulsar in ephemeral V8 Isolate runtimes.
 ---
 
 import { Cards, Card } from 'fumadocs-ui/components/card';
@@ -9,141 +9,275 @@ import { Step, Steps } from 'fumadocs-ui/components/steps';
 
 # Quick Start: V8 Isolate Runtime
 
-Learn how to configure Pulsar for short-lived, request-driven **V8 Isolate** environments (such as Deno, Cloudflare Workers, or Supabase Edge Functions) using `IsolateInstance` and `createPulsarRequestHandler`.
+Learn how to configure Pulsar for short lived, request driven **V8 Isolate** environments (such as Deno, Cloudflare Workers or Supabase Edge Functions) using `IsolateInstance` and `createPulsarRequestHandler`.
 
 ---
 
 <Steps>
-  <Step>
-    ### Define Your Queues
+    > Most of the configuration for the V8 Isolate runtime is similar to the Serverless runtime. The main difference is that the V8 Isolate runtime requires an Isolate instance.
 
-    Create your queue definitions inside `queues.ts`. In V8 isolate environments, you can assign profile string presets like `"REALTIME"` or custom interval strategies.
+    <Step>
+        ### Import Pulsar Core and Storage Modules
 
-    ```typescript title="src/queues.ts"
-    import { createQueue } from "@pulsar";
+        Import the main `Pulsar` engine along with the required storage drivers and unified storage abstractions.
 
-    export const Queue1 = createQueue({
-      queue: "q_1",
-      type: "STANDARD",
-      concurrency: 10,
-      cycleTickLimit: 10,
-      maxJobsPerTick: 1000,
-      n: 1,
-      sleep: 10,
-      // String presets: REALTIME | STANDARD | RELAXED | ULTRA_EFFICIENT | BALANCED | CUSTOM
-      profile: "REALTIME",
-      // Pooler strategy: interval-driven-pooler | event-driven-pooler
-      pooler: "interval-driven-pooler",
-      consumer: {
-        type: "http",
-        url: "http://localhost:9999/test-f",
-        headers: {
-          Authorization: `Bearer ${process.env.SUPABASE_ANON_KEY}`,
-        },
-      },
-    });
-    ```
-  </Step>
+        ```typescript title="src/setup.ts"
+        import { Pulsar, PulsarRuntime, IsolateInstance } from "@nightx.co/pulsar";
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
+        ```
+    </Step>
 
-  <Step>
-    ### Configure Storage & Isolate Instance
+    <Step>
+        ### Initialize Storage and Drivers
 
-    Set up your shared drivers and initialize `IsolateInstance` inside `setup.ts` to manage runtime memory and cold start lifecycles.
+        Configure your primary PostgreSQL driver and an optional Redis cache driver. Combine them using `PulsarUnifiedStorage`.
 
-    ```typescript title="src/setup.ts"
-    import { Queue1, Queue2, Queue3 } from "./queues.ts";
-    import { IsolateInstance, Pulsar, PulsarRuntime } from "@pulsar";
-    import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from "@pulsar/storage";
-    import { createPulsarRequestHandler, type GetEngine } from "@pulsar/server";
+        ```typescript title="src/setup.ts"
+        // Required : PostgreSQL driver for persistent state and message queue storage
+        const postgresDriver = new PostgresDriver({
+            connectionString: "postgresql://postgres:password@localhost:5432/postgres",
+            connectionProtocol: "transactional",
+        })
 
-    // Define maximum isolate execution lifespan before recycling (e.g. 30 seconds)
-    const MAX_ISOLATE_LIFESPAN_MS = 30_000;
+        // Optional : Redis cache driver for high throughput and reduce database load
+        const cacheStorage = new RedisDriver({
+            connectionProtocol: "http",
+            token : 'example_token',
+            url : 'http://127.0.0.1:8079'
+        })
 
-    const cacheStorage = new RedisDriver({
-      protocol: "tcp",
-      keyPrefix: "pulsar",
-      connectionString: "host.docker.internal:6379",
-    });
+        const unifiedStorage = new PulsarUnifiedStorage({
+            cache: cacheStorage,
+            db: postgresDriver,
+            strategy: "AUTO",
+        })
+        ```
 
-    const postgresDriver = new PostgresDriver({
-      connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres",
-      unloggedTableSchema: "pulsar_engine",
-    });
+        <Callout type="info" title="Redis is Optional but recommended">
+            Redis caching is optional. To learn more about how caching strategies work, see the [Unified Storage System](/docs/core-concepts/unified-storage) documentation.
+        </Callout>
+    </Step>
 
-    const unifiedStorage = new PulsarUnifiedStorage({
-      cache: cacheStorage,
-      db: postgresDriver,
-      strategy: "AUTO",
-    });
+    <Step>
+        ### Define Your Queues
 
-    // Manages memory and isolate lifespan across incoming worker executions
-    const isolate = new IsolateInstance(MAX_ISOLATE_LIFESPAN_MS);
-    ```
+        You can create your queue configurations inside a dedicated queue file (e.g., `queue.ts`).
 
-    <Callout type="info" title="Isolate Lifespan">
-      Set `MAX_ISOLATE_LIFESPAN_MS` based on your cloud platform's max execution boundaries (e.g., Supabase Edge Functions, Deno Deploy, or Cloudflare Workers).
-    </Callout>
-  </Step>
+        ```typescript title="src/queue.ts"
+        import { createQueue } from "@nightx.co/pulsar";
 
-  <Step>
-    ### Create Engine Factory & Request Handler
+        export const orderQueue = createQueue({
+            queue: "order_processing",
+            type: "STANDARD",
+            concurrency: 10,
+            cycleTickLimit: 10,
+            maxJobsPerTick: 1000,
+            n: 10,
+            sleep: 10,
+            profile: "STANDARD",
+            pooler: "interval-driven-pooler",
+            stateTransitionPolicy : {
+                enabled : true,
+                idleThresholdTicks : 5,
+                idleTimingProfile : "BALANCED"
+            },
+            interventionPolicy : "inherit",
+            consumer: {
+                type: "http",
+                url : 'https://consumer.lambda-url.us-east-1.on.aws',
+                headers: {
+                    // Always use 'Event' for AWS Lambda so invocation runs asynchronously (fire-and-forget) for the consumer.
+                    // On edge runtimes, use waitUntil instead to keep background work alive after responding.
+                    'X-Amz-Invocation-Type': 'Event',
+                }
+            },
+        })
+        ```
 
-    Define your dynamic engine factory function and pass it into `createPulsarRequestHandler`.
+        <Callout type="info">
+            For full options and parameter descriptions, check the [Queue Configurations](/docs/configurations/queue/concurrency) guide.
+        </Callout>
+    </Step>
 
-    ```typescript title="src/setup.ts"
-    // Dynamic Engine Factory for request-driven worker invocations
-    const getEngine = ({ instanceId, lockKey }: GetEngine) => {
-      const engine = new Pulsar({
-        runtime: PulsarRuntime.V8_ISOLATE,
-        storage: unifiedStorage,
-        isolate: isolate,
-        queues: [Queue1, Queue2, Queue3],
-        swarmConfig: {
-          maxGlobalConcurrency: 1,
-          globalMaxJobsPerTick: 100_000,
-        },
-        engine: {
-          selfURL: "[http://host.docker.internal:9999/process-job](http://host.docker.internal:9999/process-job)",
-          selfInvocationMethod: "auto_using_pgnet",
-          selfInvocationIntervalSec: 5,
-          healthCheckIntervalSec: 15,
-          cycleTickLimit: 1000,
-          tickConcurrency: "sequential",
-          lockKey,
-          instanceId,
-        },
-        autoMigrate: false,
-        onEvents: {
-          queueComplete: (ctx) => console.log(`Completed queue: ${ctx.queue}`),
-        },
-      });
+    <Step>
+        ### Create Engine Factory with Timeout Controls
 
-      engine.installIntegrations([
-        // Add optional plugins/event integrations here
-      ]);
+        Define your `getEngine` factory using `PulsarRuntime.V8_ISOLATE` and explicitly pass `isolate` to guarantee the engine stops cleanly before the edge host terminates.
 
-      return engine;
-    };
+        Initialize the isolate instance with the provider's wall-clock time limit, for example:
 
-    export const pulsarHandler = createPulsarRequestHandler({
-      isolate,
-      unifiedStorage,
-      getEngine,
-    });
-    ```
-  </Step>
+        * **Supabase Edge Functions (Free tier):** 150s wall-clock limit ([view](https://supabase.com/docs/guides/functions/limits))
+        * **Supabase Edge Functions (Pro tier):** 400s wall-clock limit ([view](https://supabase.com/docs/guides/functions/limits))
+        * **Cloudflare Workers (Paid plan default CPU limit):** 30s default CPU limit, configurable higher depending on runtime/queue settings ([view](https://developers.cloudflare.com/queues/platform/limits/))
+        * **Vercel Functions (Hobby plan max duration):** 300s ([view](https://vercel.com/docs/functions/limitations))
+        * **Vercel Functions (Pro & Enterprise plan max duration):** 300s-1800s ([view](https://vercel.com/docs/functions/limitations))
+        
+        <Callout type="warn" title="Always Instantiate IsolateInstance Outside the Handler">
+            Always instantiate `IsolateInstance` at module scope outside the request handler—never inside it. Creating it per request prevents the engine from accurately tracking remaining isolate execution time, which can lead to unstable restarts or a halt.
+        </Callout>
 
-  <Step>
-    ### Bind to Your Server Request Handler
+        ```typescript title="src/setup.ts"
+        // supabase-edge-function
+        const apiKey = process.env.PULSAR_API_KEY as string;
+        const instanceId = 'lambda-us-east-1';
 
-    Export the server entry point (e.g. `index.ts` using `Deno.serve` or standard Web Fetch API handlers).
+        // Always Instantiate the class outside of the module scope / import level
+        const isolate = new IsolateInstance(150);
 
-    ```typescript title="src/index.ts"
-    import { pulsarHandler } from "./setup.ts";
+        const getEngine = (instanceId : string) : Pulsar => {
+            return new Pulsar({
+                instanceId,
+                apiKey,
+                isolate,
+                runtime : PulsarRuntime.V8_ISOLATE,
+                storage : unifiedStorage,
+                queues : [
+                    orderQueue,
+                ],
+                swarmConfig : {
+                    maxGlobalConcurrency : 100,
+                    globalMaxJobsPerTick : 100_000,
+                },
+                engine : {
+                    selfURL : "https://pulsar.lambda-url.us-east-1.on.aws",
+                    selfInvocationMethod : "auto_using_pgnet",
+                    selfInvocationIntervalSec : 5,
+                    selfRestartIntervalSec : 60,
+                    healthCheckIntervalSec : 15,
+                    cycleTickLimit : 1000,
+                    tickConcurrency : "sequential"
+                },
+                integrations : [PulsarLoggerIntegrations, PulsarEventsIntegrations],
+                logger : {
+                    log : console.log,
+                    error : console.error,
+                    warn : console.warn,
+                    debug : console.debug,
+                }
+            })
+        }
 
-    Deno.serve(async (req: Request) => await pulsarHandler.handle(req));
-    ```
-  </Step>
+        export const requestHandler = createPulsarRequestHandler({
+            getEngine,
+            instanceId,
+            unifiedStorage,
+            apiKey
+        })
+        ```
+        
+        An API key is randomly generated for this instance (for example, as a random UUID or via an [online generator](https://generate-random.org/api-keys)). All consumers assigned to this instance must use this same API key.
+
+        <Callout type="warn" title="CPU Execution Time">
+            Edge-based runtimes (such as Supabase Edge Functions and Cloudflare Workers, etc) require a minimum of 2 seconds of CPU execution time for Pulsar to operate. Cloudflare Workers on the Free plan are not supported because the CPU time limit is too low for the engine to initialize. Be sure to check both your provider's CPU time and wall-clock time limits before deploying.
+        </Callout>
+    </Step>
+
+    <Step>
+        ### Bind to Your Server Request Handler
+
+        Export the server entry point (e.g. `index.ts` using `Deno.serve` or standard Web Fetch API handlers).
+
+        ```typescript title="src/index.ts"
+        import { requestHandler } from "./setup.ts";
+
+        Deno.serve(async (req: Request) => {
+            const handlerPromise = requestHandler.handle(req);
+            EdgeRuntime.waitUntil(handlerPromise);
+
+            return new Response('Accepted', {
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                200,
+            });
+        })
+        ```
+    </Step>
+
+    <Step>
+        ### Initialize and Launch the Consumer
+
+        A V8 Isolate runtime can only support HTTP consumers.
+
+        ### Supported Consumer Types
+
+        * **Serverless — HTTP Consumer**
+
+        <Callout type="warn" title="Shared Configuration Requirement">
+            Certain settings must match between the engine and the consumer, or the connection/execution will fail:
+
+            * **Storage configuration:** Must be identical on both the engine and the consumer. For example, if the engine uses a Redis driver but the consumer does not, the engine can stall because the consumer cannot deregister its worker IDs.
+            * **API keys:** Must match exactly on both sides.
+        </Callout>
+
+        ```typescript title="src/setup.ts"
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar-client/storage";
+        import { Worker } from "@nightx.co/pulsar-client/class";
+
+        const PULSAR_API_KEY = process.env.PULSAR_API_KEY as string;
+
+        const postgresDriver = new PostgresDriver({
+            connectionProtocol: "transactional",
+            connectionString : process.env.POSTGRES_CONNECTION_URL as string,
+        })
+         
+        const cacheStorage = new RedisDriver({
+            connectionProtocol: "http",
+            token : 'example_token',
+            url : 'http://127.0.0.1:8079'
+        })
+
+        const unifiedStorage = new PulsarUnifiedStorage({
+            cache : cacheStorage,
+            db : postgresDriver,
+            strategy : "AUTO", // -- must be same as in engine
+        })
+
+        const queue = "order_processing";
+
+        export const worker = new HttpWorker(queue, {
+            apiKey : API_KEY,
+            storage : unifiedStorage,
+            concurrency : 1,
+        })
+        ```
+
+        ### Wire Up the Handler
+
+        ```typescript title="index.ts"
+        import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
+        import { worker } from "./setup";
+
+        export const handler = async (event : APIGatewayProxyEvent) : Promise<APIGatewayProxyResult> => {
+            const path = event.path;
+
+            const response = await worker.handle(
+                event as any,
+                async (job) => {
+                    job.ack(true);
+                }
+            )
+
+            if(response) {
+                return {
+                    statusCode : response.status,
+                    headers : { "Content-Type": "application/json" },
+                    body: JSON.stringify({ message: response.message }),
+                }
+            }
+
+            return {
+                statusCode: 200,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ message: "Not Found" }),
+            }
+        }
+        ```
+
+        <Callout type="info">
+            For full options and parameter descriptions, check the [Consumer Configurations](/docs/configurations/engine/runtime) guide.
+        </Callout>
+    </Step>
 </Steps>
 
 ---
@@ -151,15 +285,15 @@ Learn how to configure Pulsar for short-lived, request-driven **V8 Isolate** env
 ## Next Steps
 
 <Cards>
-  <Card href="/docs/deployments/overview" title="Deployments Overview">
-    Explore deployment setups across Deno, Supabase Edge, and serverless containers.
-  </Card>
+    <Card href="/docs/deployments/overview" title="Deployments Overview">
+        Explore deployment setups across Deno, Supabase Edge, and serverless containers.
+    </Card>
 
-  <Card href="/docs/configurations/queue" title="Queue Options">
-    Learn how `V8_ISOLATE` handles queue concurrency and polling profiles.
-  </Card>
+    <Card href="/docs/configurations/queue" title="Queue Options">
+        Learn how `V8_ISOLATE` handles queue concurrency and polling profiles.
+    </Card>
 
-  <Card href="/docs/core-concepts/unified-storage-system" title="Unified Storage">
-    Understand how Redis caching accelerates isolate response cycles.
-  </Card>
+    <Card href="/docs/core-concepts/unified-storage-system" title="Unified Storage">
+        Understand how Redis caching accelerates isolate response cycles.
+    </Card>
 </Cards>

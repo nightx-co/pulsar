@@ -5,6 +5,9 @@
   "pages": [
     "overview",
     "tick",
-    "unified-storage"
+    "unified-storage",
+    "serverless-runtime",
+    "isolate-runtime",
+    "persistent-runtime"
   ]
 }

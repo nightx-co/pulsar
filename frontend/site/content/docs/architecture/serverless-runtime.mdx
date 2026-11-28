@@ -1,0 +1,22 @@
+---
+
+title: Serverless Runtime
+description: Architecture of the serverless runtime in Pulsar for platforms such as AWS Lambda, replacing V8 isolate lifecycle and remaining-time tracking with per-invocation clock management and asynchronous self-invocation.
+---
+
+## Overview
+
+The serverless runtime architecture is simpler than the isolate runtime because Pulsar does not need to manage V8 isolate concepts, isolate instances, or isolate-scoped shared state. Each invocation runs in its own isolated execution context, so the **Clock** subsystem is enough to manage execution timing for the engine.
+
+Because the engine no longer tracks isolate lifetimes or remaining isolate budget, it does not need isolate-specific state such as `isolate_id`, `isolate_max_sec`, or isolate remaining-time thresholds.
+
+## How Execution Works
+
+1. **Invocation:** A request hits the HTTP endpoint or a producer triggers the function URL, waking up the Pulsar engine in the serverless runtime.
+2. **Processing:** The engine starts processing consumers and queue ticks within the current invocation's execution window.
+3. **Shutdown trigger:** When work finishes, or when the Clock subsystem emits an event because the invocation's remaining time is nearly up, Pulsar shuts down active tick processes across all queues.
+4. **Asynchronous self-invocation:** Pulsar triggers an asynchronous self-invocation to continue processing, using a self-invocation delay as short as `1s` or whatever is configured.
+
+## Asynchronous Self-Invocation
+
+Self-invocation must remain **asynchronous** so the current serverless function can tear down its execution context cleanly without blocking on the follow-up call or hanging the active invocation until timeout.

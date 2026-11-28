@@ -1,0 +1,85 @@
+---
+
+title: Timing Profiles
+description: Configure queue polling intervals, backpressure delays, and idle wakeup behavior in Pulsar using built-in timing profiles or custom tick settings.
+---
+
+## Overview
+
+A **Timing Profile** controls how fast a Pulsar queue polls for ready jobs, backs off when worker slots are full, and checks for work while idle. Choosing the right profile lets you balance job pickup latency against CPU and database overhead.
+
+Pulsar provides five built-in profiles (`REALTIME`, `STANDARD`, `BALANCED`, `RELAXED`, and `ULTRA_EFFICIENT`), plus a `CUSTOM` option when you need explicit tick intervals.
+
+## Timing Profile Parameters
+
+Every `TimingProfile` defines four millisecond thresholds:
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `activeTickDelayMs` | `number` | Delay before the next tick when jobs are ready and worker slots are free. |
+| `saturatedTickDelayMs` | `number` | Delay before the next tick when jobs are ready, but all worker slots are currently full. |
+| `idleTickDelayMs` | `number` (optional) | Fallback tick interval when the queue is completely empty. |
+| `maxNextTickDelayMs` | `number` | Maximum delay allowed for an in-process scheduled `setTimeout` tick before handing off to `onFutureSchedule`. |
+
+## Built-In Profiles Comparison
+
+| Profile | `activeTickDelayMs` | `saturatedTickDelayMs` | `idleTickDelayMs` | `maxNextTickDelayMs` |
+| --- | --- | --- | --- | --- |
+| `REALTIME` | `10ms` | `100ms` | `100ms` | `15,000ms` (`15s`) |
+| `STANDARD` | `1,000ms` (`1s`) | `1,000ms` (`1s`) | `5,000ms` (`5s`) | `60,000ms` (`60s`) |
+| `BALANCED` | `1,000ms` (`1s`) | `2,500ms` (`2.5s`) | `10,000ms` (`10s`) | `60,000ms` (`60s`) |
+| `RELAXED` | `5,000ms` (`5s`) | `10,000ms` (`10s`) | `20,000ms` (`20s`) | `60,000ms` (`60s`) |
+| `ULTRA_EFFICIENT` | `10,000ms` (`10s`) | `100,000ms` (`100s`) | `120,000ms` (`120s`) | `60,000ms` (`60s`) |
+
+> Note: In `ULTRA_EFFICIENT`, `saturatedTickDelayMs` (`100,000ms`) and `idleTickDelayMs` (`120,000ms`) exceed `maxNextTickDelayMs` (`60,000ms`), so those longer waits hand off to `onFutureSchedule` rather than staying scheduled on an in-process timer.
+
+## Choosing a Profile
+
+### `REALTIME`
+
+Ultra-fast pacing for latency-critical queues where every millisecond counts.
+
+* **Best for:** Fast notifications, real-time order updates, and bursty 10,000+ fast job pipelines.
+* **Pros:** Lowest pickup latency and highest throughput for time-sensitive jobs.
+* **Cons:** Highest CPU, database, and idle or backoff wakeup overhead.
+* **Use when:** Users wait on near-instant processing or bursts need rapid drain.
+
+### `STANDARD`
+
+Responsive default for everyday background jobs that users expect to finish within a few seconds.
+
+* **Best for:** Transactional emails, password resets, image or PDF generation, and standard API webhooks.
+* **Pros:** Predictable responsiveness with moderate resource usage across typical workloads.
+* **Cons:** Not fast enough for sub-100ms queues and heavier than needed for infrequent tasks.
+* **Use when:** Starting out with a general-purpose queue without special latency or cost constraints.
+
+### `BALANCED`
+
+Steady pacing that trades a small amount of pickup latency for lower database and CPU pressure under load.
+
+* **Best for:** Third-party CRM or ERP syncs, search indexing, analytics ingestion, and multi-tenant queues.
+* **Pros:** Eases contention when worker slots fill up or shared resources need breathing room.
+* **Cons:** Slightly slower slot re-checks and idle recovery than `STANDARD`.
+* **Use when:** Shared database or API rate limits matter more than immediate second-by-second ticks.
+
+### `RELAXED`
+
+Low-overhead pacing for non-urgent background tasks that can safely wait several seconds.
+
+* **Best for:** CSV or PDF report exports, daily digests, cache warming, and bulk data backfills.
+* **Pros:** Noticeably reduces polling load during busy or idle stretches.
+* **Cons:** Multi-second pickup and retry delays make it unsuitable for interactive flows.
+* **Use when:** Jobs run in the background and a few seconds of extra delay has no user impact.
+
+### `ULTRA_EFFICIENT`
+
+Minimal polling footprint designed to keep idle and saturated queues nearly silent on resources.
+
+* **Best for:** Nightly cleanup or archiving, database pruning, billing rollups, and rare event-driven jobs.
+* **Pros:** Lowest background resource cost for sparse or low-priority queues.
+* **Cons:** Long delays before picking up jobs, freeing slots, or recovering from missed triggers.
+* **Use when:** Queues sit mostly idle or run batch maintenance where long waits are acceptable.
+
+### `CUSTOM`
+
+Use `CUSTOM` when none of the built-in presets match your workload requirements and you want to configure `activeTickDelayMs`, `saturatedTickDelayMs`, `idleTickDelayMs`, and `maxNextTickDelayMs` directly.

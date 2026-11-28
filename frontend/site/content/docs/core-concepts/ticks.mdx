@@ -5,9 +5,9 @@ description: Your first document
 
 # Tick Service
 
-The Tick Service is the execution loop at the core of the Pulsar Engine. A **tick** represents a single execution cycle in which Pulsar evaluates its queues, determines the work that can be processed, pulls jobs from PGMQ, and dispatches them to their consumers.
+The Tick Service is an independent execution coordinator at the core of the Pulsar Engine. While the Tick Service itself is a separate standalone system each individual queue runs its own tick process. A **tick** represents a single execution cycle in which a queue's tick process is evaluated, determines the work that can be processed, pulls jobs from PGMQ and dispatches them to configured consumers.
 
-Once a tick finishes, the Tick Service schedules the next tick according to the configured timing and runtime constraints. This process continues until the current execution cycle reaches its configured limits or the runtime can no longer continue execution.
+Once a tick finishes the next tick is scheduled according to the configured timing, state and runtime constraints. This process continues until the current execution cycle reaches its configured limits or the runtime can no longer continue execution.
 
 ## What a Tick Does
 
@@ -44,51 +44,31 @@ These limits are particularly important in serverless environments, where an exe
 
 When an applicable limit is reached, Pulsar stops scheduling additional ticks for the current execution cycle. The engine can then start another execution cycle according to its runtime and self-invocation configuration.
 
-## Runtime Awareness
+## Runtime, State and Clock Awareness
 
-The Tick Service does not assume that Pulsar is running inside a single type of runtime.
+The Tick Service does not assume that Pulsar is running inside a single type of runtime, nor does it schedule ticks blindly without checking state and timing budgets.
 
-Pulsar can operate in isolate-based serverless runtimes, serverless container environments, and persistent runtimes.
+Pulsar can operate in isolate-based serverless runtimes, serverless container environments, and persistent runtimes, adapting its execution behavior to the active runtime environment.
 
-The Tick Service adapts its execution behavior to the runtime in which it is running.
+In addition to runtime awareness, execution is governed by **state awareness** through the Finite State Machine (FSM). A queue does not start executing ticks unless its FSM state is set to ready. For example, if a queue uses a socket consumer and that consumer has not connected to the engine yet, the tick controller holds off on starting the tick process for that queue until the worker connects, the FSM transitions to ready, and tick execution begins.
 
-For example, an isolate-based runtime has a limited execution window. Pulsar can track the remaining runtime available to the current execution cycle and use that information when determining whether additional ticks can safely execute.
+Execution also relies on the **clock service**. The clock service tracks remaining time available for a queue to safely execute additional ticks and maintains a historical record of how long previous ticks took to execute. Using historical tick durations and predicted average duration for the next tick, it helps calculate whether it is safe—such as within a V8 isolate execution window in a serverless runtime—to run the next tick.
 
-A persistent runtime does not have the same short execution window, allowing the Tick Service to continue scheduling ticks as long as the process remains active.
+## Tick, Queue Types and Processing
 
-## Tick and Queue Processing
+Although the Tick Service is an independent coordinator, each queue has its own tick process, and a Pulsar Engine instance can run multiple queues with independent concurrency, batch size, tick limit, timing profile, and consumer configurations.
 
-A tick does not belong to a single queue.
+Within this execution model, queues can be categorized across three perspectives:
 
-A Pulsar Engine can contain multiple queues, and the Tick Service coordinates their execution according to the engine's configuration.
-
-Each queue can independently define properties such as its concurrency, job batch size, tick limit, timing profile, and consumer.
-
-The Tick Service combines these queue-level configurations with the engine-level limits when determining how each tick should execute.
-
-This means the same tick mechanism can process queues with completely different workloads and execution requirements.
+- **Active queues:** The primary queues where the tick process actively runs the full sequential actions defined in the tick execution model (evaluating work, pulling jobs, dispatching, updating state, and scheduling the next tick).
+- **Empty ticks:** Occurs when a tick finds no jobs to process. Because there are no jobs to dispatch, most of the active sequence actions are skipped for that tick.
+- **Idle / relaxed-profile transitions:** Consecutive empty ticks are tracked, and if the configured threshold is met and the state transition policy is enabled, the queue's tick process transitions to a more relaxed or ultra-efficient timing profile. When that transition occurs, the tick process for that queue slows down, reducing database calls as well as CPU and memory usage for that queue's process.
 
 ## Tick Execution Model
 
 The core execution model can be simplified to:
 
-```text
-Execute Tick
-    ↓
-Evaluate Queues
-    ↓
-Determine Work
-    ↓
-Pull Jobs
-    ↓
-Dispatch Jobs
-    ↓
-Update Execution State
-    ↓
-Schedule Next Tick
-    ↓
-Execute Tick Again
-```
+Execute Tick -> Evaluate Queues -> Determine Work -> Pull Jobs -> Dispatch Jobs -> Update Execution State -> Schedule Next Tick -> Execute Tick Again
 
 This loop is the fundamental execution mechanism of the Pulsar Engine.
 
