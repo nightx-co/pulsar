@@ -3,7 +3,7 @@ import { createQueue } from "../helpers/defineQueue";
 
 export const Queue1 = createQueue({
     queue: "q_5",
-    type : "STANDER",
+    type : "STANDARD",
     concurrency: 1,
     cycleTickLimit : 5,
     maxJobsPerTick : 100_000,
@@ -25,7 +25,7 @@ export const Queue1 = createQueue({
 
 export const Queue2 = createQueue({
     queue: "q_6",
-    type : "STANDER",
+    type : "STANDARD",
     concurrency: 1,
     cycleTickLimit : 20,
     maxJobsPerTick : 1000,
@@ -35,15 +35,15 @@ export const Queue2 = createQueue({
     pooler : "interval-driven-pooler",
     stateTransitionPolicy : { enabled : false },
     consumer : {
-        type : "http",
-        url : "http://localhost:3009"
+        type : "socket",
+        //url : "http://localhost:3009"
     }
 });
 
 
 export const Queue3 = createQueue({
     queue: "order_processing_queue",
-    type : "STANDER",
+    type : "STANDARD",
     concurrency: 1,
     cycleTickLimit : 10,
     maxJobsPerTick : 1000,

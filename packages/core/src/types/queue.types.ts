@@ -25,7 +25,7 @@ export type EngineQueuesConfig = {
     pooler : EnginePoolingMode;
 
     /**  */
-    type : "fifo" | "STANDER";
+    type : "STANDARD";
 
     /**
      * Maximum concurrent worker instances allowed for this queue.

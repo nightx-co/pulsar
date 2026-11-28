@@ -12,6 +12,7 @@ import { Queue1, Queue2, Queue3 } from "./Queues";
 import { Nebula } from "../cluster/Nebula";
 import { createPulsarRequestHandler  } from "../server/index";
 import { EventTriggerStrategy } from "../types/eventTriggerStrategry.types";
+import { shutdownListener } from "../helpers/gracefulShutdown";
 
 const cacheStorage = new RedisDriver({
     protocol : "tcp",
@@ -33,6 +34,7 @@ const unifiedStorage = new PulsarUnifiedStorage({
     strategy : "AUTO",
 })
 
+
 const INSTANCE_ID = 'eu-central-1';
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
 
@@ -40,7 +42,7 @@ const isolate = new IsolateInstance(20);
 
 const getEngine = (instanceId : string) : Pulsar => {
     return new Pulsar({
-        runtime : PulsarRuntime.V8_ISOLATE,
+        runtime : PulsarRuntime.PERSISTENT,
         instanceId : instanceId,
         apiKey : apiKey,
         storage : unifiedStorage,
@@ -58,15 +60,15 @@ const getEngine = (instanceId : string) : Pulsar => {
 
         engine : {
             //selfURL : 'http://host.docker.internal:3000',
-            selfURL : 'http://host.docker.internal:7000',
-            selfInvocationMethod : "auto_using_pgnet",
+            //selfURL : 'http://host.docker.internal:7000',
+            //selfInvocationMethod : "auto_using_pgnet",
             // handler(selfUrl) {
             //     console.log(`[Pulsar] Process : SELF INVOKE FUNCTION EXECUTED.`)
             // },
             // selfRestartIntervalSec : 10,
             // selfInvocationIntervalSec : 5,
             
-            //poolingIntervalMS : 500,
+            poolingIntervalMS : 500,
             
             healthCheckIntervalSec : 15,
             cycleTickLimit : 1000,
@@ -75,12 +77,12 @@ const getEngine = (instanceId : string) : Pulsar => {
             interventionPolicy : "disabled"
         },
 
-        //eventTriggerStrategy : EventTriggerStrategy['POSTGRES_NOTIFY'],
+        eventTriggerStrategy : EventTriggerStrategy['POSTGRES_NOTIFY'],
 
-        // networkInterface : {
-        //     mode : "hybrid",
-        //     port : 4500,
-        // },
+        networkInterface : {
+            mode : "hybrid",
+            port : 4501,
+        },
 
         integrations : [
             //PulsarLoggerIntegrations,
@@ -93,31 +95,13 @@ const getEngine = (instanceId : string) : Pulsar => {
     })
 }
 
-//const engine = getEngine('eu-central-1');
+const engine = getEngine('eu-central-1');
 
-//engine.start();
+engine.start();
 
-// process.on('SIGINT', async () => {
-//     try {
-//         console.log('Received SIGINT (Ctrl+C). Shutting down gracefully...');
+shutdownListener(engine);
 
-//         if (engine.runtime === "PERSISTENT") {
-//             await engine.shutdown();
-//             await engine.awaitPendingShutdown();
-//         }
-
-//         console.log('Shutdown complete. Exiting process.');
-//         process.exit(0);
-//     }
-//     catch (error) {
-//         console.error('Error during graceful shutdown:', error);
-//         process.exit(1);
-//     }
-// })
-
-// console.log(`after code`)
-
-
+/*
 const requestHandler = createPulsarRequestHandler({
     getEngine,
     unifiedStorage,

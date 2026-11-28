@@ -31,6 +31,7 @@ export class TickController {
     private activeTicks = new Set<string>();
 
     private lastHealthCheckAt : number = 0;
+    private shuttingDown = false;
 
     private logger : ILogger;
 
@@ -76,6 +77,8 @@ export class TickController {
     // its own boundary.
 
     public async runTick(queueConfig : EngineQueuesConfig) {
+        if(this.shuttingDown) return;
+
         await this.runtimeStrategy.executeTick(queueConfig, async () => {
             const { queue } = queueConfig;
             
@@ -149,6 +152,16 @@ export class TickController {
                     cycles : this.tickState.get(queue)?.count ?? 1
                 })
             }
+        }
+    }
+
+    public shutdown() {
+        this.shuttingDown = true;
+
+        this.logger.log(`[TickController] : Ending all queues tick process due to shutdown event.`)
+
+        for(const [queue] of this.tickState.entries()) {
+            this.endTick(queue);
         }
     }
 

@@ -27,6 +27,7 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
     // Tracks the in flight shutdown() chain kicked off by an emitted event
     // so the HTTP handler can await it before the response returns.
     private shutdownPromise : Promise<void> | null = null;
+    private shuttingDown = false;
 
     private runtimeTimeExceededInvoked : boolean = false;
     private activeQueues = new Set<EngineQueuesConfig>();
@@ -143,6 +144,17 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         await this.storage.disconnect();
     }
 
+    public async gracefulShutdown() {
+        this.logger.log("[Pulsar] : Initiating graceful shutdown...");
+
+        this.shuttingDown = true;
+        this.tickController.shutdown();
+        
+        new Promise((resolve) => setTimeout(resolve, 500));
+        
+        await this.awaitPendingShutdown();
+    }
+
     public async scheduleRestart(queue : string) {
         if(queue) {
             const targetQueue = this.queues.find(q => q.queue == queue);
@@ -187,6 +199,7 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
             get lockKey() { return self.lockKey; },
             get currentExecutionId() { return self.currentExecutionId; },
             get isolateId() { return self.isolateId; },
+            get isShuttingDown() { return self.shuttingDown; },
     
             getActiveQueues: () => Array.from(self.activeQueues.values()),
             runTick: (queueConfig) => self.runTick(queueConfig),

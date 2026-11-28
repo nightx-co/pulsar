@@ -22,6 +22,13 @@ export class TickEventRepository {
             await shutdown();
         }
         else {
+
+            if(this.ctx.executionContext.isShuttingDown) {
+                this.logger.log("[Pulsar Persistent] : Cycle completed. Shutting down because shutdown is already in progress.");
+                await shutdown();
+                return;
+            }
+
             this.logger.log("[Pulsar Persistent] : Cycle completed. Resetting state for next execution round.");
             tickController.resetQueueState(queue);
 
