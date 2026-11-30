@@ -21,7 +21,7 @@ const postgresDriver = new PostgresDriver({
 })
 
 const unifiedStorage = new PulsarUnifiedStorage ({
-    cache : cacheStorage,
+    //cache : cacheStorage,
     db : postgresDriver,
     strategy : "AUTO",
 })
@@ -37,28 +37,20 @@ healthCheck()
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
 //const apiKey = '7PN8SKr2gH7zcZXN4D7SxaVkZJrRomsB4Nm9kwdu0ICKQ3euiWv96w0t2JfzhqZUTiZzUKVxdHpGUnUyhlPGBM1oe1CGfQgfrGfVYfrMeT7Aj8SV5GylMBma5jeEap24';
 
+// new Worker('q_6',
+//     async (job) => {
+//         job.ack(true);
+//     },
+//     { storage : unifiedStorage, concurrency : 1, wsConnectionString : 'http://localhost:4501', apiKey, reconnectionDelay : 2000 }
+// )
+
 new Worker('q_6',
     async (job) => {
-        job.ack(true);
+        console.log(job)
+        job.ack(false);
     },
-    {
-        removeOnFail : false,
-        removeOnComplete : true,
-        storage : unifiedStorage,
-        concurrency : 1,
-        wsConnectionString : 'http://localhost:4501',
-        apiKey,
-        reconnectionDelay : 2000
-    }
+    { storage : unifiedStorage, concurrency : 1, wsConnectionString : "http://localhost:4501", apiKey, reconnectionDelay : 2000 }
 )
-
-// new Worker('q_5',
-//     async (job) => {
-//         console.log(job)
-//         await job.ack(false);
-//     },
-//     { removeOnFail : false, removeOnComplete : true, storage : unifiedStorage, concurrency : 1, wsConnectionString : "http://localhost:9500", apiKey, reconnectionDelay : 2000 }
-// )
 
 // new Worker('q_6',
 //     async (job) => {

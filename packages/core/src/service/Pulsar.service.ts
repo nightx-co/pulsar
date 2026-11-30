@@ -1,6 +1,7 @@
 import sha256 from "js-sha256";
 import { PulsarCore } from "./PulsarBaseService.ts";
 import { EventSubscriptionModule } from "../subsys/events/EventSubscriptionModule.module.ts";
+import { createRuntimeCacheStorage, type RuntimeCacheStorage } from "../subsys/RuntimeCacheStorage.ts";
 import { PulsarEventBus } from "./PulsarEventBus.ts";
 import { config } from "./ConfigurationStore.ts";
 
@@ -10,6 +11,7 @@ import type { TimingProfile, TimingProfileType } from "../static/TimingProfile.t
 import type { EngineQueuesConfig } from "../types/queue.types.ts";
 import type { IRuntimeExecutionContext } from "../runtimes/runtimeTypes.ts";
 
+export type ShutdownSource = 'CYCLE' | 'SIGNAL';
 export type SpawnerAlgorithm = "ROUND_ROBIN" | "LEAST_CONNECTIONS" | "CBS";
 
 /**
@@ -23,10 +25,12 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
     private lockKey : string;
 
     private eventSubscriptionModule : EventSubscriptionModule;
+    private memory : RuntimeCacheStorage;
 
     // Tracks the in flight shutdown() chain kicked off by an emitted event
     // so the HTTP handler can await it before the response returns.
     private shutdownPromise : Promise<void> | null = null;
+    private gracefulShutdownPromise : Promise<void> | null = null;
     private shuttingDown = false;
 
     private runtimeTimeExceededInvoked : boolean = false;
@@ -60,6 +64,7 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         })
 
         this.eventSubscriptionModule.start();
+        this.memory = createRuntimeCacheStorage();
 
         /*
             ALTHOUGH TICK LEVEL TIME CHECKS RUN TO DETERMINE WHETHER TO CONTINUE EXECUTING THE NEXT TICK OR STOP THE TICK PROCESS,
@@ -115,12 +120,12 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         return await this.tickController.runTick(queueConfig);
     }
 
-    public async shutdown () {
-        this.shutdownPromise ??= this.doShutdown();
+    public async shutdown (source : ShutdownSource = 'CYCLE') {
+        this.shutdownPromise ??= this.doShutdown(source);
         return this.shutdownPromise;
     }
 
-    private async doShutdown() {
+    private async doShutdown(source : ShutdownSource) {
         this.logger.log(`Engine Shutdown ⚠️.`);
 
         this.eventSubscriptionModule.removeRegisteredEvents();
@@ -129,7 +134,11 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
             await this.unifiedTransportManager.shutdownAll();
         }
 
-        const continuationScheduled = await this.runtimeStrategy.handleCycleCompletion(this.executionContext);
+        let continuationScheduled = false;
+
+        if (source === 'CYCLE') {
+            continuationScheduled = await this.runtimeStrategy.handleCycleCompletion(this.executionContext);
+        }
 
         // deadRun decides whether a continuation is being scheduled for THIS
         // lock's queue(s). If yes, the lock must stay held under this instanceId
@@ -144,15 +153,39 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         await this.storage.disconnect();
     }
 
-    public async gracefulShutdown() {
-        this.logger.log("[Pulsar] : Initiating graceful shutdown...");
+    public async gracefulShutdown() : Promise<void> {
+        if (this.gracefulShutdownPromise) {
+            return this.gracefulShutdownPromise;
+        }
 
-        this.shuttingDown = true;
-        this.tickController.shutdown();
+        /*
+            Graceful shutdown must stay serialized until completion so all teardown steps finish before exiting.
+            Storing graceShutdownPromise keeps in flight work tracked across async ticks.
+        */
+
+        this.gracefulShutdownPromise ??= (async () => {
+            try {
+                this.logger.log("[Pulsar] : Initiating graceful shutdown...");
         
-        new Promise((resolve) => setTimeout(resolve, 500));
+                this.shuttingDown = true;
+                this.tickController.shutdown();
         
-        await this.awaitPendingShutdown();
+                const deadline = Date.now() + 2000;
+                
+                while (!this.shutdownPromise && Date.now() < deadline) {
+                    await new Promise<void>((r) => setTimeout(r, 25));
+                }
+        
+                await this.shutdown('SIGNAL');
+                await this.awaitPendingShutdown();
+            }
+            catch (error) {
+                this.logger.error('[Pulsar] : Graceful shutdown failed', error);
+                throw error;
+            }
+        })()
+        
+        return this.gracefulShutdownPromise;
     }
 
     public async scheduleRestart(queue : string) {

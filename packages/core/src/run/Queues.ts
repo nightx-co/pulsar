@@ -10,7 +10,7 @@ export const Queue1 = createQueue({
     n: 10,
     sleep: 10,
     profile: "STANDARD",
-    pooler : "interval-driven-pooler",
+    pooler : "event-driven-pooler",
     stateTransitionPolicy : {
         enabled : false,
         idleThresholdTicks : 5,
@@ -18,8 +18,8 @@ export const Queue1 = createQueue({
     },
     interventionPolicy : "inherit",
     consumer : {
-        type : "http",
-        url : "http://localhost:3001"
+        type : "socket",
+        //url : "http://localhost:3001"
     },
 });
 
@@ -42,7 +42,7 @@ export const Queue2 = createQueue({
 
 
 export const Queue3 = createQueue({
-    queue: "order_processing_queue",
+    queue: "q_3",
     type : "STANDARD",
     concurrency: 1,
     cycleTickLimit : 10,
@@ -55,7 +55,7 @@ export const Queue3 = createQueue({
         enabled : false,
     },
     consumer : {
-        type : "http",
-        url : "http://localhost:3001"
+        type : "socket",
+        //url : "http://localhost:3001"
     }
 });

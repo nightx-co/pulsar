@@ -107,7 +107,7 @@ Queues are configured independently, allowing different workloads to use tailore
 ```typescript
 const Queue1 = createQueue({
   queue: "q_1",
-  type: "fifo", // or "STANDER"
+  type: "STANDARD", // or "FIFO"
 
   concurrency: 10,
   n: 10,
@@ -149,7 +149,7 @@ const Queue1 = createQueue({
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `queue` | `string` | **Required** | The unique name/identifier of the queue. |
-| `type` | `"fifo" | "STANDER"` | — | The queue ordering and processing type. |
+| `type` | `"fifo" | "STANDARD"` | — | The queue ordering and processing type. |
 | `concurrency` | `number` | **Required** | Maximum concurrent worker instances allowed for this queue. *(High concurrency increases resource contention on the database/storage layer).* |
 | `n` | `number` | **Required** | Number of jobs assigned per worker batch. |
 | `profile` | `TimingProfileType | TimingProfile` | `'STANDARD'` | Configures execution cadence and polling intervals (presets or custom object). |

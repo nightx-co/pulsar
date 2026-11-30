@@ -25,6 +25,7 @@ export class TickEventRepository {
 
             if(this.ctx.executionContext.isShuttingDown) {
                 this.logger.log("[Pulsar Persistent] : Cycle completed. Shutting down because shutdown is already in progress.");
+                this.memory.kv.set('storage-disconnect-ongoing', true);
                 await shutdown();
                 return;
             }

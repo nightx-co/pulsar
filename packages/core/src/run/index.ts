@@ -29,7 +29,7 @@ const postgresDriver = new PostgresDriver({
 })
 
 const unifiedStorage = new PulsarUnifiedStorage({
-    cache : cacheStorage,
+    //cache : cacheStorage,
     db : postgresDriver,
     strategy : "AUTO",
 })
@@ -49,7 +49,7 @@ const getEngine = (instanceId : string) : Pulsar => {
         isolate,
         //timeoutSec : 150,
         queues : [
-            //Queue1,
+            //Queue3,
             Queue2,
             //Queue3
         ],

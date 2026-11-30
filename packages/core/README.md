@@ -77,7 +77,7 @@ const unifiedStorage = new PulsarUnifiedStorage({
 ```typescript
 const Queue1 = createQueue({
   queue: "q_1",
-  type: "STANDARD", // or "STANDER"
+  type: "STANDARD", // or "FIFO"
 
   concurrency: 10,
   n: 10,
