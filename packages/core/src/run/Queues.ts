@@ -35,8 +35,8 @@ export const Queue2 = createQueue({
     pooler : "interval-driven-pooler",
     stateTransitionPolicy : { enabled : false },
     consumer : {
-        type : "socket",
-        //url : "http://localhost:3009"
+        type : "http",
+        url : "http://localhost:3009"
     }
 });
 

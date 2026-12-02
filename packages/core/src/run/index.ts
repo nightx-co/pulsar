@@ -15,11 +15,11 @@ import { EventTriggerStrategy } from "../types/eventTriggerStrategry.types";
 import { shutdownListener } from "../helpers/gracefulShutdown";
 
 const cacheStorage = new RedisDriver({
-    protocol : "tcp",
-    connectionString : "127.0.0.1:6379",
+    protocol : "http",
+    //connectionString : "127.0.0.1:6379",
     //connectionString: "redis://localhost:32769",
-    //token : 'example_token',
-    //url : 'http://127.0.0.1:8079'
+    token : 'example_token',
+    url : 'http://127.0.0.1:8079'
 })
 
 const postgresDriver = new PostgresDriver({
@@ -29,7 +29,7 @@ const postgresDriver = new PostgresDriver({
 })
 
 const unifiedStorage = new PulsarUnifiedStorage({
-    //cache : cacheStorage,
+    cache : cacheStorage,
     db : postgresDriver,
     strategy : "AUTO",
 })
