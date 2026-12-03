@@ -168,7 +168,8 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
                 this.logger.log("[Pulsar] : Initiating graceful shutdown...");
         
                 this.shuttingDown = true;
-                this.tickController.shutdown();
+                await this.tickController.shutdown();
+                this.clock.stopRemainingTimeWatchdog();
         
                 const deadline = Date.now() + 2000;
                 

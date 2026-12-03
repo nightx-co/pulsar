@@ -28,7 +28,7 @@ export class DeferredTickEvaluator {
         if(config.get('runtime') === PulsarRuntime.V8_ISOLATE) {
             const isolate = config.raw.isolate;
             if (!isolate) throw new Error("Isolate is not configured for V8_Isolate_Runtime!");
-            deltaRemainingTimeMs = isolate.remainingTimeSec - (upcomingTimeMs / 1000);
+            deltaRemainingTimeMs = (isolate.remainingTimeSec * 1000) - upcomingTimeMs;
         }
         else {
             deltaRemainingTimeMs = this.clock.getTimeRemaining() - upcomingTimeMs;
@@ -60,7 +60,7 @@ export class DeferredTickEvaluator {
             if(config.get('runtime') === PulsarRuntime.V8_ISOLATE) {
                 const isolate = config.raw.isolate;
                 if (!isolate) throw new Error("Isolate is not configured for V8_Isolate_Runtime!");
-                remainingTime = isolate.remainingTimeSec;
+                remainingTime = isolate.remainingTimeSec * 1000;
             }
             else {
                 remainingTime = this.clock.getTimeRemaining();
@@ -107,6 +107,14 @@ export class DeferredTickEvaluator {
         }
 
         this.timers.delete(queue);
+    }
+
+    public clearAllTimers() {
+        for (const timer of this.timers.values()) {
+            clearTimeout(timer);
+        }
+        this.timers.clear();
+        this.stopRuntimeWatchdog();
     }
 
     public forceExecuteTickLater(queue : EngineQueuesConfig, targetTimestamp : number) {

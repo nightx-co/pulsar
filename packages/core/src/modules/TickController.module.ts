@@ -29,6 +29,7 @@ export class TickController {
     
     private tickState = new Map<string, { count : number; max : number; registred : boolean, stopped : boolean }>();
     private activeTicks = new Set<string>();
+    private inFlightTicks = new Set<Promise<void>>();
 
     private lastHealthCheckAt : number = 0;
     private shuttingDown = false;
@@ -79,7 +80,7 @@ export class TickController {
     public async runTick(queueConfig : EngineQueuesConfig) {
         if(this.shuttingDown) return;
 
-        await this.runtimeStrategy.executeTick(queueConfig, async () => {
+        const promise = this.runtimeStrategy.executeTick(queueConfig, async () => {
             const { queue } = queueConfig;
             
             if(!QueueFSM.canExecuteTick(queueConfig.queue)) {
@@ -121,12 +122,19 @@ export class TickController {
                 stopped = this.updateTickCounter(queue);
             }
             
-            if (stopped) {
+            if (stopped || this.shuttingDown) {
                 return;
             }
 
             await this.runtimeStrategy.scheduleTick(queueConfig, () => this.runTick(queueConfig))
         })
+
+        try {
+            await promise;
+        }
+        finally {
+            this.inFlightTicks.delete(promise);
+        }
     }
 
     public endTick(queue : string) {
@@ -138,6 +146,7 @@ export class TickController {
             this.tickState.set(queue, { ...state, stopped: true });
             this.scheduler.cancel(queue);
             this.clock.clear(queue);
+            this.runtimeStrategy.clearDeferredTimers(queue);
 
             const allStopped = config.raw.queues.every((q) => {
                 const s = this.tickState.get(q.queue);
@@ -155,7 +164,7 @@ export class TickController {
         }
     }
 
-    public shutdown() {
+    public async shutdown(drainTimeoutMs = 10_000) {
         this.shuttingDown = true;
 
         this.logger.log(`[TickController] : Ending all queues tick process due to shutdown event.`)
@@ -163,6 +172,29 @@ export class TickController {
         for(const [queue] of this.tickState.entries()) {
             this.endTick(queue);
         }
+
+        this.runtimeStrategy.clearDeferredTimers();
+
+        if (this.inFlightTicks.size === 0) {
+            return;
+        }
+
+        const pending = Array.from(this.inFlightTicks);
+        const drainPromise = Promise.allSettled(pending).then(() => undefined);
+
+        if (drainTimeoutMs <= 0) {
+            await drainPromise;
+            return;
+        }
+
+        await Promise.race([drainPromise,
+            new Promise<void>((resolve) => {
+                setTimeout(() => {
+                    this.logger.warn(`[TickController] : Timed out after ${drainTimeoutMs}ms waiting for ${this.inFlightTicks.size} in flight tick(s).`);
+                    resolve();
+                }, drainTimeoutMs);
+            })
+        ])
     }
 
     private initializeTickState(q : EngineQueuesConfig) {

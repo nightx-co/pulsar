@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS pulsar.queue_locks (
 );
 
 -- 2.3 Unlogged Queue Cacbe Table
+DROP TABLE IF EXISTS pulsar.queue_cache;
 CREATE TABLE IF NOT EXISTS pulsar.queue_cache (
     key         VARCHAR,
     field       VARCHAR,
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS pulsar.queue_cache (
     PRIMARY KEY (key, field)
 );
 
+DROP TABLE IF EXISTS pulsar.pool_queue_entries;
 CREATE TABLE IF NOT EXISTS pulsar.pool_queue_entries (
     id         INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     queue      TEXT NOT NULL,
@@ -100,6 +102,7 @@ CREATE TABLE IF NOT EXISTS pulsar.pool_queue_entries (
     payload    JSONB NOT NULL
 );
 
+DROP TABLE IF EXISTS pulsar.meta;
 CREATE TABLE IF NOT EXISTS pulsar.meta (
     id             INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     host           pulsar.HOST NOT NULL,

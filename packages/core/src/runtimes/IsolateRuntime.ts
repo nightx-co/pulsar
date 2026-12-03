@@ -270,6 +270,10 @@ export class IsolateRuntime extends PulsarRuntimeCore {
         }
     }
 
+    public override clearDeferredTimers(queue : string) {
+        queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
+    }
+
     private parseLockKey(currentLockKey? : string) {
         const isEdpLock = currentLockKey?.startsWith("pulsar:lock:edp:") ?? false;
         const isIdpLock = currentLockKey === "pulsar:lock:idp";

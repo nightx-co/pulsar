@@ -101,6 +101,7 @@ export class PulsarUnifiedStorage {
         await Promise.all(tasks);
         this.logger.log(`[PulsarStorage] Storage layer active [Strategy: ${this.strategy}]`);
         this.isConnected = true;
+        this.isDisconnected = false;
     }
 
     public async disconnect() {

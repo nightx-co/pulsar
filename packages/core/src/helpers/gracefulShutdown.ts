@@ -4,26 +4,30 @@ type RuntimeName = 'bun' | 'deno' | 'node' | 'unknown';
 
 type DenoGlobal = {
     addSignalListener(
-        signal: 'SIGINT' | 'SIGTERM' | 'SIGBREAK',
+        signal : 'SIGINT' | 'SIGTERM' | 'SIGBREAK',
         handler: () => void,
     ) : void;
 
-    exit(code?: number) : never;
+    exit(code? : number): never;
 }
 
 type BunGlobal = {};
 
+type ProcessGlobal = {
+    versions? : {
+        node? : string;
+    };
+    exit(code? : number): never;
+    once(signal : 'SIGINT' | 'SIGTERM', listener: () => void) : unknown;
+}
+
 type GlobalScope = {
     Bun?: BunGlobal;
     Deno?: DenoGlobal;
-    process?: {
-        versions?: {
-            node?: string;
-        }
-    }
+    process?: ProcessGlobal;
 }
 
-function getRuntime() : RuntimeName {
+function getRuntime(): RuntimeName {
     const globalScope = globalThis as GlobalScope;
 
     if (globalScope.Deno) {
@@ -41,6 +45,20 @@ function getRuntime() : RuntimeName {
     return 'unknown';
 }
 
+function terminateProcess(code : number, runtime : RuntimeName) : never {
+    const globalScope = globalThis as GlobalScope;
+
+    if (runtime === 'deno' && globalScope.Deno) {
+        globalScope.Deno.exit(code);
+    }
+
+    if (globalScope.process) {
+        globalScope.process.exit(code);
+    }
+
+    throw new Error(`Unable to terminate process with exit code ${code}: no runtime exit handler available.`);
+}
+
 export function shutdownListener(engine : Pulsar) : void {
     if (engine.runtime !== 'PERSISTENT') {
         const message = '[Shutdown] : Terminal shutdown is only supported for the PERSISTENT runtime.';
@@ -55,6 +73,7 @@ export function shutdownListener(engine : Pulsar) : void {
         return;
     }
 
+    const runtime = getRuntime();
     let started = false;
 
     const shutdown = async (reason : string) : Promise<void> => {
@@ -70,18 +89,13 @@ export function shutdownListener(engine : Pulsar) : void {
             await engine.gracefulShutdown();
 
             engine?.logger?.log?.('[Shutdown]: Graceful shutdown completed. Exiting...');
-
-            process.exitCode = 0;
-            //exitProcess(0);
+            terminateProcess(0, runtime);
         }
         catch (error) {
             engine?.logger?.error?.('[Shutdown]: Graceful shutdown failed', error);
-            //exitProcess(1);
-            process.exitCode = 1;
+            terminateProcess(1, runtime);
         }
     }
-
-    const runtime = getRuntime();
 
     if (runtime === 'deno') {
         const deno = (globalThis as GlobalScope).Deno;
@@ -97,11 +111,13 @@ export function shutdownListener(engine : Pulsar) : void {
         return;
     }
 
-    process.once('SIGINT', () => {
+    const nodeProcess = (globalThis as GlobalScope).process;
+
+    nodeProcess?.once('SIGINT', () => {
         void shutdown('SIGINT');
     })
 
-    process.once('SIGTERM', () => {
+    nodeProcess?.once('SIGTERM', () => {
         void shutdown('SIGTERM');
     })
 }

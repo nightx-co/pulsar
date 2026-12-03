@@ -78,7 +78,7 @@ export abstract class PulsarRuntimeCore implements IPulsarRuntime {
         RUNTIME METHOD SO THE RUNTIME CAN TAKE ACTION, SUCH AS ENDING THE TICK PROCESS, WITH GREATER ACCURACY.
     */
     abstract onTimeExceed(ctx : IRuntimeExecutionContext) : Promise<void>;
-
+    abstract clearDeferredTimers(queue? : string) : void;
     public abstract executeTick(queueConfig: EngineQueuesConfig, tickRunner: () => Promise<void>) : Promise<void>;
     abstract scheduleTick(queueConfig: EngineQueuesConfig, tickRunner: () => Promise<void>) : Promise<void>;
 

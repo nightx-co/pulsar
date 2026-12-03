@@ -22,10 +22,21 @@ export class TickEventRepository {
             await shutdown();
         }
         else {
+            const queueConfig = config.raw.queues.find(q => q.queue === queue);
+            if (!queueConfig) return;
+
+            const cleanupEventDrivenPooler = async () => {
+                const lockKey = `lock:edp:${queue}`;
+                await this.ctx.storage.repository.releaseQueueLock(lockKey, this.ctx.executionContext.currentExecutionId);
+                await this.ctx.storage.repository.clearDispatchPending(lockKey);
+            }
 
             if(this.ctx.executionContext.isShuttingDown) {
                 this.logger.log("[Pulsar Persistent] : Cycle completed. Shutting down because shutdown is already in progress.");
                 this.memory.kv.set('storage-disconnect-ongoing', true);
+
+                if(queueConfig.pooler == "event-driven-pooler") await cleanupEventDrivenPooler();
+
                 await shutdown();
                 return;
             }
@@ -33,19 +44,8 @@ export class TickEventRepository {
             this.logger.log("[Pulsar Persistent] : Cycle completed. Resetting state for next execution round.");
             tickController.resetQueueState(queue);
 
-            const queueConfig = config.raw.queues.find(q => q.queue === queue);
-            if (!queueConfig) return;
-
             if (queueConfig.pooler === "event-driven-pooler") {
-                /*
-                    Issue PR(#7) : Persistent EDP locks are acquired but never released after the triggered tick completes,
-                    blocking subsequent events for up to 120 seconds.
-                    Release the lock after the persistent EDP cycle using the same owner that acquired it.
-                */
-
-                // Fixed : Releasing Queue Lock & Clearing dispatch pending everytime an EDP queue finishes its lifecycle.
-                await this.ctx.storage.repository.releaseQueueLock(`lock:edp:${queueConfig.queue}`, this.ctx.executionContext.currentExecutionId);
-                await this.ctx.storage.repository.clearDispatchPending(`lock:edp:${queueConfig.queue}`);
+                await cleanupEventDrivenPooler();
                 return;
             }
 

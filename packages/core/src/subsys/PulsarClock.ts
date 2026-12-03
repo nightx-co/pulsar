@@ -104,6 +104,7 @@ export class PulsarClock {
             const remainingTime = this.getTimeRemaining();
     
             if (remainingTime <= 0) {
+                this.stopRemainingTimeWatchdog();
                 onTimeReached();
             }
         }

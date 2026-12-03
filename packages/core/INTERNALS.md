@@ -173,4 +173,47 @@ CIRCUIT BREAKER HERE IS REFEREING TO A FSM STATE THAT WILL CHANGE ITS STATE DEPE
         TO KEEP IT OR REMOVE IT.
 
 
-        
+## TICK - TICK CONTROLLER - DEFERRED TICK EVALUATOR
+### TICK LIFECYCLE
+    - A TICK WILL END, WHEN A QUEUE TICK CYCLE LIMIT COMPLETES
+    - WHEN CLOCK, SUB-SYSTEMS INVOKES/EMITS TO END THE TICK PROCESS
+
+IN END TICK, THE DEFERRED TICK EVAULATOR & CLOCK WATCHDOG HAS TO CLEAR ITS TIMER
+AS FOR TRACKING TICKS AND THEIR PROGRESS WE STORE THEM IN A SET VAR WITH THE PROMISE. SO NOW WE HOLD THEIR PROMISE REFERENCES IN THAT VAR, THEN WITH `await promise` WE MAKE SURE WE WAIT UNTIL IT COMPLTES AND IN `finaly` WE DELETE IT FROM THE SET SO DONE TICKS DONT HANG AROUND WHEN SHUTDOWN HITS, WE TAKE A SNAPSHOT
+WITH THE `Array.from(..)` SO WERE LOOKING AT WHATS ACTUALLY ACTIVE RIGHT THEN PASS IT TO `Promise.allSettled(...)` SO WE WAIT FOR EVERY SINGLE ONE EVEN IF ONE 
+BLOWS UP AND BY DOING () => undefined IN THE `.then` WE MAKE SURE ALL WE CARE ABOUT IS `void` AND NOT THE SETTLEMENT ARRAY OUTPUT. THEN WE RACE THAT DRAIN PROMISE AGAINST A TIMEOUT PROMISE SO A HUNG TICK DOESNT HOLD SHUTDOWN FOREVER.
+
+```
+public async shutdown(drainTimeoutMs = 10_000) {
+    this.shuttingDown = true;
+
+    this.logger.log(`[TickController] : Ending all queues tick process due to shutdown event.`)
+
+    for(const [queue] of this.tickState.entries()) {
+        this.endTick(queue);
+    }
+
+    this.runtimeStrategy.clearDeferredTimers();
+
+    if (this.inFlightTicks.size === 0) {
+        return;
+    }
+
+    const pending = Array.from(this.inFlightTicks);
+    const drainPromise = Promise.allSettled(pending).then(() => undefined);
+
+    if (drainTimeoutMs <= 0) {
+        await drainPromise;
+        return;
+    }
+
+    await Promise.race([drainPromise,
+        new Promise<void>((resolve) => {
+            setTimeout(() => {
+                this.logger.warn(`[TickController] : Timed out after ${drainTimeoutMs}ms waiting for ${this.inFlightTicks.size} in flight tick(s).`);
+                resolve();
+            }, drainTimeoutMs);
+        })
+    ])
+}
+```

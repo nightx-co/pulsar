@@ -215,5 +215,9 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
         }
     }
 
+    public override clearDeferredTimers(queue : string) {
+        queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
+    }
+
     public override async handleRestart(_ctx: IRuntimeExecutionContext) {};
 }

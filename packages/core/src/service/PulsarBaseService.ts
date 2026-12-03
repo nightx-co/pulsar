@@ -91,7 +91,7 @@ export abstract class PulsarCore {
             maxExecutionBudgetSec = Math.max(0, isolate.remainingTimeSec - 5);
         }
         else if(config.raw.runtime === PulsarRuntime.SERVERLESS_VM) {
-            maxExecutionBudgetSec = config.raw.timeoutSec * 1000;
+            maxExecutionBudgetSec = config.raw.timeoutSec;
             this.logger.log(`[Clock] : SERVERLESS runtime started with ${maxExecutionBudgetSec} second timeout.`);
         }
 

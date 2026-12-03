@@ -170,6 +170,10 @@ export class PersistentRuntime extends PulsarRuntimeCore {
     }
 
     override async onTimeExceed(ctx : IRuntimeExecutionContext) {}
+    
+    public override clearDeferredTimers(queue : string) {
+        queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
+    }
 
     override async handleRestart() {
         this.logger.log("[Persistent Runtime] : Restart triggered. Handled by process manager (PM2/systemd).");
