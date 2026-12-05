@@ -5,7 +5,7 @@ description: Install the Pulsar SDK and review the runtime and database requirem
 
 import { Cards, Card } from 'fumadocs-ui/components/card';
 import { Callout } from 'fumadocs-ui/components/callout';
-import { Server, Cpu, Flame, Zap, Cloud, Box } from 'lucide-react';
+import { Server, Cpu, Flame, Zap, Cloud } from 'lucide-react';
 
 Before using Pulsar, make sure your application runtime and PostgreSQL database meet the following requirements.
 
@@ -32,32 +32,32 @@ Pulsar supports the following JavaScript runtimes and execution environments:
   <Card
     icon={<Zap className="w-5 h-5 text-orange-400" />}
     title="AWS Lambda"
-    description="Serverless execution with recommended >2s CPU timeouts."
+    description="Serverless execution with a recommended minimum of 2s CPU execution time."
   />
   <Card
     icon={<Cloud className="w-5 h-5 text-emerald-400" />}
     title="Supabase Edge"
     description="Distributed edge function runtime for database-adjacent workers."
   />
-  <Card
-    icon={<Box className="w-5 h-5 text-purple-400" />}
-    title="Containers"
-    description="Docker, Kubernetes, and persistent serverless platforms."
-  />
 </Cards>
 
-For serverless environments, the runtime must provide enough CPU execution time for the Pulsar engine to initialize and perform its processing cycle. A **minimum CPU execution time of 2 seconds** is recommended.
+For serverless and isolate-based runtimes, the environment must provide enough CPU execution time for Pulsar to initialize its systems and begin tick execution. A **minimum CPU execution time of 2 seconds** is recommended. When a request arrives and the runtime hits a CPU time soft-limit error before initialization or ticking starts, the configured CPU budget is too low for the environment.
 
-<Callout title="Serverless Execution Limits" type="warn">
-  Serverless platforms with shorter CPU execution limits may not provide enough execution time for Pulsar to operate reliably.
+<Callout title="Serverless & Isolate Execution Limits" type="warn">
+  Serverless and V8 isolate runtimes with tight CPU execution limits may run out of CPU budget before Pulsar finishes initializing and entering the tick loop, resulting in early termination or CPU soft-limit errors. Check both your provider's CPU time and wall-clock limits.
 </Callout>
 
 ### Database Requirements
 
-Pulsar requires a PostgreSQL database with the following extensions enabled:
+Currently, Pulsar requires a PostgreSQL database with the following extensions enabled:
 
-* **pgmq** — Provides the underlying message queues.
-* **pg_cron** — Enables scheduled queue processing and engine execution (must be version **> 1.6.4**).
-* **pg_net** — Provides HTTP capabilities used by the processing engine.
+- **pgmq**
+- **pg_cron** (version **1.6.4 or newer**).
+- **pg_net**
 
-Your database must satisfy all of these requirements before Pulsar can be initialized.
+Your database must satisfy these requirements before Pulsar can be initialized. While pgmq can be installed across virtually any PostgreSQL setup, pg_cron and pg_net are only permitted or supported on certain providers—for example, Supabase supports them, while managed hosts such as Neon restrict certain extensions.
+
+### Upcoming Architecture : Extension Free Raw PostgreSQL Support
+A major architectural shift is coming in a future patch: Pulsar will move away from requiring provider restricted extensions and rely on raw PostgreSQL capabilities instead.
+
+Because standard, raw PostgreSQL works across virtually any PostgreSQL instance regardless of host restrictions, this change removes the extension bottleneck that currently limits where Pulsar can run out of the box. Once rolled out, you will be able to run Pulsar on almost any PostgreSQL database without being blocked by host-specific extension policies.

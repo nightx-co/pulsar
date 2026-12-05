@@ -10,20 +10,21 @@ import { PulsarLoggerIntegrations, PulsarEventsIntegrations } from "../integrati
 
 import { Queue1, Queue2, Queue3 } from "./Queues";
 import { Nebula } from "../cluster/Nebula";
-import { createPulsarRequestHandler  } from "../server";
+import { createPulsarRequestHandler  } from "../server/index";
 import { EventTriggerStrategy } from "../types/eventTriggerStrategry.types";
+import { shutdownListener } from "../helpers/gracefulShutdown";
 
 const cacheStorage = new RedisDriver({
-    protocol : "tcp",
-    connectionString : "127.0.0.1:6379",
-    //connectionString: "redis://localhost:32774",
-    //token : 'example_token',
-    //url : 'http://127.0.0.1:8079'
+    protocol : "http",
+    //connectionString : "127.0.0.1:6379",
+    //connectionString: "redis://localhost:32769",
+    token : 'example_token',
+    url : 'http://127.0.0.1:8079'
 })
 
 const postgresDriver = new PostgresDriver({
     connectionString: "postgresql://postgres:password@localhost:5432/postgres",
-    //connectionString: "postgres://supabase_admin:app_password@localhost:32775/order_processing_demo_database",
+    //connectionString: "postgres://supabase_admin:app_password@localhost:32770/order_processing_demo_database",
     connectionProtocol : 'tcp'
 })
 
@@ -33,26 +34,25 @@ const unifiedStorage = new PulsarUnifiedStorage({
     strategy : "AUTO",
 })
 
+
 const INSTANCE_ID = 'eu-central-1';
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
 
-const isolate = new IsolateInstance(10);
+const isolate = new IsolateInstance(20);
 
 const getEngine = (instanceId : string) : Pulsar => {
-    console.log(`calling enigne`)
     return new Pulsar({
-        runtime : PulsarRuntime.SERVERLESS_VM,
+        runtime : PulsarRuntime.PERSISTENT,
         instanceId : instanceId,
         apiKey : apiKey,
         storage : unifiedStorage,
-        //isolate,
-        timeoutSec : 150,
+        isolate,
+        //timeoutSec : 150,
         queues : [
-            Queue3,
-            //Queue2,
+            //Queue3,
+            Queue2,
             //Queue3
         ],
-        //isolate,
         swarmConfig : {
             maxGlobalConcurrency : 1000,
             globalMaxJobsPerTick : 100_000,
@@ -60,29 +60,29 @@ const getEngine = (instanceId : string) : Pulsar => {
 
         engine : {
             //selfURL : 'http://host.docker.internal:3000',
-            selfURL : 'http://host.docker.internal:7000',
-            selfInvocationMethod : "auto_using_pgnet",
+            //selfURL : 'http://host.docker.internal:7000',
+            //selfInvocationMethod : "auto_using_pgnet",
             // handler(selfUrl) {
             //     console.log(`[Pulsar] Process : SELF INVOKE FUNCTION EXECUTED.`)
             // },
-            selfRestartIntervalSec : 10,
-            selfInvocationIntervalSec : 5,
+            // selfRestartIntervalSec : 10,
+            // selfInvocationIntervalSec : 5,
             
-            //poolingIntervalMS : 500,
+            poolingIntervalMS : 500,
             
             healthCheckIntervalSec : 15,
             cycleTickLimit : 1000,
             tickConcurrency : "sequential",
             
-            interventionPolicy : "cycle"
+            interventionPolicy : "disabled"
         },
 
-        //eventTriggerStrategy : EventTriggerStrategy['POSTGRES_NOTIFY'],
+        eventTriggerStrategy : EventTriggerStrategy['POSTGRES_NOTIFY'],
 
-        // networkInterface : {
-        //     mode : "hybrid",
-        //     port : 9500,
-        // },
+        networkInterface : {
+            mode : "hybrid",
+            port : 4501,
+        },
 
         integrations : [
             //PulsarLoggerIntegrations,
@@ -95,36 +95,19 @@ const getEngine = (instanceId : string) : Pulsar => {
     })
 }
 
-//const engine = getEngine('eu-central-1');
+const engine = getEngine('eu-central-1');
 
-//engine.start();
+engine.start();
 
-// process.on('SIGINT', async () => {
-//     try {
-//         console.log('Received SIGINT (Ctrl+C). Shutting down gracefully...');
+shutdownListener(engine);
 
-//         if (engine.runtime === "PERSISTENT") {
-//             await engine.shutdown();
-//             await engine.awaitPendingShutdown();
-//         }
-
-//         console.log('Shutdown complete. Exiting process.');
-//         process.exit(0);
-//     }
-//     catch (error) {
-//         console.error('Error during graceful shutdown:', error);
-//         process.exit(1);
-//     }
-// })
-
-// console.log(`after code`)
-
-
+/*
 const requestHandler = createPulsarRequestHandler({
     getEngine,
     unifiedStorage,
     instanceId : INSTANCE_ID,
-    isolate
+    isolate,
+    apiKey
 })
 
 const server = Bun.serve({

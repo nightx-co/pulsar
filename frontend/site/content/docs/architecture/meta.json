@@ -4,7 +4,8 @@
   "root": true,
   "pages": [
     "overview",
-    "tick",
-    "unified-storage"
+    "serverless-runtime",
+    "isolate-runtime",
+    "persistent-runtime"
   ]
 }

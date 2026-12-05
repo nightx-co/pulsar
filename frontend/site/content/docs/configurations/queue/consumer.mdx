@@ -7,7 +7,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 The `consumer` configuration determines how the Pulsar engine dispatches claimed jobs to your application logic.
 
-Pulsar supports two distinct consumer execution patterns: **HTTP Webhook Consumers** (for decoupled, remote, or polyglot job dispatches) and **Callback Consumers** (for in-process, direct function execution).
+Pulsar supports three distinct consumer execution patterns: **HTTP Webhook Consumers** (for decoupled, remote or polyglot job dispatches), **Webhook Consumers**, **Callback Consumers** (for in process, direct function execution).
 
 ## Usage
 
@@ -27,13 +27,27 @@ export const Queue3 = createQueue({
     headers: { // [!code highlight]
       "Authorization": `Bearer ${process.env.SUPABASE_ANON_KEY}`, // [!code highlight]
     }, // [!code highlight]
-    timeoutMs: 5000, // [!code highlight]
   }, // [!code highlight]
   // ... other queue options
 });
 ```
 
-### 2. Callback Consumer (`type: "callback"`)
+### 2. Socket Consumer (`type: "socket"`)
+
+Emits claimed jobs as events to the socket server.
+
+```ts
+export const Queue3 = createQueue({
+  queue: "q_3",
+  type: "STANDARD",
+  consumer: { // [!code highlight]
+    type: "socket", // [!code highlight]
+  }, // [!code highlight]
+  // ... other queue options
+});
+```
+
+### 3. Callback Consumer (`type: "callback"`)
 
 Executes an in-process asynchronous function directly within the local JS runtime.
 
@@ -43,8 +57,12 @@ export const Queue3 = createQueue({
   type: "STANDARD",
   consumer: { // [!code highlight]
     type: "callback", // [!code highlight]
-    handler: async (job) => { // [!code highlight]
-      console.log(`Processing job for queue ${job.queue}:`, job.payload); // [!code highlight]
+    handler: async (ctx) => { // [!code highlight]
+      console.log(`
+        Processing job for queue ${ctx.queue}:
+        w_id : ${ctx.workerId}`  // [!code highlight]
+      , job.payload); // [!code highlight]
+
       // Process job logic here... // [!code highlight]
     }, // [!code highlight]
   }, // [!code highlight]
@@ -63,7 +81,12 @@ export const Queue3 = createQueue({
 | `type` | `"http"` | Yes | Specifies an HTTP webhook endpoint execution pattern. |
 | `url` | `string` | Yes | The destination endpoint URL where job payloads will be POSTed. |
 | `headers` | `Record<string, string>` | No | Custom HTTP request headers (e.g., authorization tokens, API keys). |
-| `timeoutMs` | `number` | No | Request timeout duration in milliseconds before marking the dispatch as failed. |
+
+### Socket Consumer Options
+
+| Property | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `type` | `"socket"` | Yes | Defines this consumer as socket type. |
 
 ### Callback Consumer Options
 
@@ -97,3 +120,88 @@ Worker deregistration **must be explicitly handled by your application-layer cod
 <Callout type="warn">
 **Critical Engine Freeze Warning:** If worker deregistration is omitted or ignored in your callback handler, the Pulsar engine will assume those worker slots remain perpetually occupied. Active concurrency slots will stay locked, causing queue execution to stall or pause completely until those workers are manually deregistered by the application layer.
 </Callout>
+
+## Common Fixes
+
+When dispatching jobs over Kafka, you have two ways to handle worker cleanup: release the slot automatically in the handler, or deregister the worker explicitly on your server once the message is processed.
+
+### 1. Automatic Cleanup (`ctx.autoFree()`)
+
+Call `ctx.autoFree()` in the handler once the Kafka publish completes and worker release should happen directly in the queue path.
+
+```ts title="queue.ts"
+handler: async (ctx) => { // [!code highlight]
+  await producer.send({
+    topic: "jobs",
+    messages: [
+      {
+        value: JSON.stringify({
+          jobs: ctx.payload,
+          workerId: ctx.workerId,
+          queue: ctx.queue,
+        }),
+      },
+    ],
+  });
+
+  await ctx.autoFree(); // [!code highlight]
+}, // [!code highlight]
+
+```
+
+### 2. Manual Deregistration (`deregisterWorker()`)
+
+Pass `workerId` and `queue` in the Kafka payload, then deregister the worker inside your consumer when your server owns worker lifecycle state.
+
+```ts title="queue.ts"
+handler: async (ctx) => { // [!code highlight]
+  const jobs = ctx.payload;
+
+  await producer.send({
+    topic: "jobs",
+    messages: [
+      {
+        value: JSON.stringify({
+          jobs,
+          workerId: ctx.workerId,
+          queue: ctx.queue,
+        }),
+      },
+    ],
+  }); // [!code highlight]
+}, // [!code highlight]
+
+```
+
+```ts title="server.ts"
+async function startDispatchListener() {
+  const consumer = kafka.consumer({ groupId: "pulsar-dispatch" });
+
+  await consumer.connect();
+  await consumer.subscribe({ topic: "jobs", fromBeginning: false });
+
+  await consumer.run({
+    eachMessage: async ({ message }) => {
+      if (!message.value) return;
+
+      const { queue, workerId, jobs } = JSON.parse(message.value.toString()) as {
+        queue: string;
+        workerId: string;
+        jobs: unknown;
+      };
+
+      // storage configuration must be same as engine,
+      // Process `jobs` here...
+
+      // always deregister after [consumer code] ends.
+      await unifiedStorage.repository.deregisterWorker(workerId, queue); // [!code highlight]
+    },
+  });
+}
+
+```
+
+### Choosing an Approach
+
+* **Automatic cleanup (`ctx.autoFree()`):** Use when the queue handler should release the worker directly after dispatching.
+* **Manual deregistration (`deregisterWorker()`):** Use when a Kafka consumer or server listener controls worker deregistration.

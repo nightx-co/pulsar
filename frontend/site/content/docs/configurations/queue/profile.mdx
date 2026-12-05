@@ -31,10 +31,10 @@ export const Queue3 = createQueue({
   queue: "q_3",
   type: "STANDARD",
   profile: { // [!code highlight]
-    activePollMs: 100, // [!code highlight]
-    backoffPollMs: 100, // [!code highlight]
-    maxTimerMs: 100, // [!code highlight]
-    idlePollMs: 100, // [!code highlight]
+    activeTickDelayMs: 1000, // [!code highlight]
+    saturatedTickDelayMs: 2000, // [!code highlight]
+    idleTickDelayMs: 1000, // [!code highlight]
+    maxNextTickDelayMs: 30_000, // [!code highlight]
   }, // [!code highlight]
   // ... other queue options
 });
@@ -44,7 +44,7 @@ export const Queue3 = createQueue({
 
 ## Predefined Presets
 
-- **`REALTIME`:** Ultra-low latency polling for time-critical queues. Consumes higher database resources.
+- **`REALTIME`:** Ultra low latency polling for time critical queues. Consumes higher database resources.
 - **`STANDARD` (Default):** Optimal balance between response speed and resource consumption.
 - **`BALANCED`:** Moderated polling intervals for steady background queue execution.
 - **`RELAXED`:** Slower polling cadence designed to conserve memory and database queries.
@@ -58,24 +58,12 @@ When setting custom object values, `profile` accepts the following properties:
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
-| `activePollMs` | `number` | Polling delay (in ms) when jobs are actively processing and worker slots are available (e.g., `10ms` – `50ms`). |
-| `backoffPollMs` | `number` | Re-check delay (in ms) when all worker slots are currently full (e.g., `100ms` – `500ms`). |
-| `maxTimerMs` | `number` | Maximum `setTimeout` duration allowed before re-evaluating queue metrics and state. |
-| `idlePollMs` | `number` (optional) | Fallback poll interval when the queue is idle (acts as a safety net if database event triggers/notifiers are missed). |
+| `activeTickDelayMs` | `number` |  Delay before the next tick when jobs are ready and slots are free. |
+| `saturatedTickDelayMs` | `number` | Delay before the next tick when jobs are ready, but all slots are full. |
+| `maxNextTickDelayMs` | `number` | Maximum delay allowed for a scheduled setTimeout tick before handing off to onFutureSchedule. |
+| `idleTickDelayMs` | `number` (optional) | Fallback tick interval when the queue is completely empty.. |
 
 ---
-
-## State Transition Flow
-
-<Mermaid
-  chart="
-graph TD;
-  Idle[Queue Idle] -->|New Job Arrives / Notified| Active[Active State: Polls at activePollMs];
-  Active -->|All Concurrency Slots Full| Full[Slots Busy: Delay at backoffPollMs];
-  Full -->|Slot Frees Up| Active;
-  Active -->|Queue Drained| IdleFallback[Idle State: Fallback Poll at idlePollMs];
-"
-/>
 
 <Callout type="info">
 Use string presets for standard queue workloads. Supply a custom `TimingProfile` object when tuning ultra-low latency microservices or heavily throttled database environments.

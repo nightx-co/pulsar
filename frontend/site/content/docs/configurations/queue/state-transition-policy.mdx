@@ -1,0 +1,51 @@
+---
+title: State Transition Policy
+description: Rules for automatically switching queue performance modes between active and idle states based on workload.
+---
+
+`stateTransitionPolicy` defines rules for automatically switching queue performance modes based on active workload.
+
+When a queue has sustained inactivity, the engine transitions it into an idle state. This lowers database read operations, API and storage costs, and CPU or network usage during quiet periods. When new jobs arrive, the engine transitions back and restores the active timing profile automatically.
+
+## Configuration
+
+```ts title="queue.config.ts"
+export const queueConfig = {
+    stateTransitionPolicy: {
+        enabled: true,
+        idleThresholdTicks: 10,
+        idleTimingProfile: "RELAXED",
+    },
+};
+
+```
+
+## Options
+
+* **`enabled`** (`boolean`, default: `true`): Controls whether automatic state switching is active for this queue.
+* **`idleThresholdTicks`** (`number`, default: `10`): Sets how many consecutive empty ticks occur before the queue enters idle mode.
+* **`idleTimingProfile`** (`TimingProfileType | TimingProfile`, default: `"RELAXED"`): Sets the timing profile or custom interval configuration applied in idle mode. Accepts `"RELAXED"`, `"ULTRA_EFFICIENT"`, or a custom `TimingProfile`. `maxTimerMs` is ignored in this profile.
+
+## Examples
+
+### Using a Preset Profile
+
+```ts title="preset-policy.ts"
+const policy = {
+    enabled: true,
+    idleThresholdTicks: 15,
+    idleTimingProfile: "ULTRA_EFFICIENT",
+};
+```
+
+### Using a Custom Timing Profile
+
+```ts title="custom-policy.ts"
+const policy = {
+    enabled: true,
+    idleThresholdTicks: 8,
+    idleTimingProfile: {
+        // Custom interval fields go here; maxTimerMs is ignored
+    },
+};
+```

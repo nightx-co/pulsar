@@ -7,7 +7,7 @@ export class Job<T = unknown> extends EventEmitter {
         super();
     }
 
-    async ack(isDeffered : boolean = true) {
+    ack(isDeffered : boolean = true) {
         if(isDeffered) {
             this.defferedStates.push({ action : "ack", id : this.id });
             return;
@@ -15,7 +15,7 @@ export class Job<T = unknown> extends EventEmitter {
         this.emit('ack', this);
     }
 
-    async nack(isDeffered : boolean = true) {
+    nack(isDeffered : boolean = true) {
         if(isDeffered) {
             this.defferedStates.push({ action : "nack", id : this.id });
             return;
@@ -23,7 +23,7 @@ export class Job<T = unknown> extends EventEmitter {
         this.emit('nack', this);
     }
 
-    async retry(isDeffered : boolean = true) {
+    retry(isDeffered : boolean = true) {
         if(isDeffered) {
             this.defferedStates.push({ action : "retry", id : this.id });
             return;

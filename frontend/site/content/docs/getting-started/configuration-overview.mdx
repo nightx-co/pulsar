@@ -1,4 +1,46 @@
 ---
 title: Configuration Overview
-description: Your first document
+description: What to understand first about configuring Pulsar and where to find each detailed reference.
 ---
+
+Pulsar exposes a wide set of configuration options across your engine, queues, network layer, swarm coordination, and consumers. When you are getting started, you do not need to memorize every knob on day one—you just need to understand the decisions that prevent broken runtimes, connection exhaustion, or stalled workers.
+
+This overview stays strictly conceptual with no configuration code. Use it to get your bearings first, then jump into the dedicated **Configuration** pages when you are ready to configure each area in detail.
+
+## What Matters First
+
+### 1. Pick the Right Runtime
+Choosing the runtime is your most consequential setup decision because runtime assumptions govern execution lifecycles, time budgets, and worker behavior:
+
+* **Persistent runtime:** Built for long-running servers and containers. Do not run it inside serverless functions or V8 isolates, and avoid running V8 isolate mode inside a persistent runtime even if it appears operational—it does not fit isolate lifecycle semantics.
+* **Serverless runtime:** Built for short-lived functions with a configured execution timeout. Do not place a persistent runtime inside a serverless environment.
+* **V8 isolate runtime:** Built for isolate and edge environments that track remaining execution time via a top-level isolate instance outside the request handler. Avoid configuring a serverless runtime inside a V8 isolate engine: the engine acts as if it is in a serverless environment, loses accurate tracking of remaining isolate time, and increases abrupt terminations, restart latency, or halts.
+
+### 2. Align Storage Drivers & Connection Protocols
+Storage choices must match both the runtime environment and how your engine and consumers connect:
+
+**Connection protocols by runtime:** In persistent runtimes, use TCP for PostgreSQL and Redis (when enabled); `POSTGRES_NOTIFY` specifically requires a direct persistent PostgreSQL TCP connection. In serverless and V8 isolate runtimes, use PostgreSQL `transactional` or `session` connections and Redis HTTP/REST, because raw TCP is unsupported or can exhaust connection limits.
+* **Shared engine and consumer state:** Storage backed consumers (such as `HttpWorker`) and the Pulsar engine must generally use the same storage and unified storage configuration only the connection protocol should differ by runtime (for example, a serverless consumer should still avoid TCP even when the engine runs persistently). If the engine uses Redis while a storage backed consumer does not then the engine can stall because the consumer cannot deregister worker IDs. By contrast, `DependentWorker` is storage free and proxies lifecycle operations over HTTP rather than using local storage and API keys must match across the engine and consumers.
+
+### 3. Set Core Identity, Swarm Limits, & Lifecycle Hooks
+A few cross-cutting settings apply across deployments:
+
+* **Instance ID and API key:** Use a stable, meaningful instance identifier (such as a region or edge prefix) rather than generating a random UUID on every initialization, which can disrupt operational state. Keep the API key consistent across the engine and consumers.
+* **Swarm limits and events:** Swarm settings govern engine-wide caps—such as global concurrency and maximum jobs pulled per tick—rather than per-queue limits. Integrations and event callbacks let you plug in external loggers or react to engine lifecycle events as queues start or finish work.
+
+### 4. Respect Runtime-Specific & Queue Constraints
+Each runtime and queue setup carries distinct trade-offs:
+
+* **Persistent network and triggers:** Persistent runtimes manage exposed endpoints (`http`, `socket`, or `hybrid` mode on a unique port) and event trigger strategies (`POSTGRES_NOTIFY`, webhook, or interval polling). If a queue uses a WebSocket consumer, the network interface must expose WebSocket support rather than HTTP alone, or that consumer path will stall or halt.
+* **Serverless and V8 isolate continuation:** Serverless and V8 isolate runtimes rely on self-continuation intervals, restart spacing, and execution budgets rather than persistent socket servers. In V8 isolate environments especially, instantiate the isolate instance once at module scope outside handlers, use asynchronous self-invocation when handling continuation manually so calls do not land in a dying isolate, and keep restart intervals wide enough (such as at least 5–10 seconds) for old isolates to recycle and new ones to spin up cleanly.
+* **Queue throughput and consumers:** Queues currently operate as standard queues and balance concurrency, batch/cycle limits, polling profiles, idle state transitions, and intervention behavior. Persistent runtimes can trade off higher concurrency and batch limits against available CPU and RAM, and consumers on the same machine or persistent host benefit from socket connections over HTTP, whereas serverless and isolate environments rely on HTTP consumers and conservative per-invocation limits to avoid hitting CPU or time limits early.
+
+## Configuration Section Index
+
+Once you have these fundamentals clear, head into the dedicated **Configuration** section for full options, defaults, and examples:
+
+* **Engine Configuration:** Runtime selection, instance IDs, API keys, lifecycle hooks, intervention policies, and persistent vs. serverless vs. V8 isolate engine settings.
+* **Queues Configuration:** Queue types, concurrency, cycle and batch limits, timing profiles, idle state transitions, and per-queue behavior.
+* **Network Configuration:** Network interface modes and ports, event trigger strategies (`POSTGRES_NOTIFY`, webhook, polling), polling intervals, and transport rules.
+* **Swarm Configuration:** Global concurrency and per-tick job limits across workers and instances.
+* **Consumer Configuration:** Configuring HTTP and socket/worker clients, shared storage alignment, and matching credentials.

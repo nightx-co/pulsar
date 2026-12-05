@@ -201,9 +201,10 @@ class PulsarRequestHandlerBuilder {
             }   
         }
         catch (error) {
+            console.error("[PulsarRequestHandlerBuilder] engine execution failed:", error instanceof Error ? error.stack : error);
             await this.opts.unifiedStorage.repository.releaseQueueLock(lockAquiredResponse as string, lastExecutionId);
             await this.opts.unifiedStorage.disconnect();
-            throw new Error(error as any);
+            throw error;
         }
     }
 }

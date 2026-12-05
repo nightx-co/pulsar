@@ -11,6 +11,8 @@
     "health-check-interval-sec",
     "tick-concurrency",
     "global-concurrency",
-    "global-tick-cycle-limit"
+    "global-tick-cycle-limit",
+    "network-interface",
+    "event-trigger-strategy"
   ]
 }

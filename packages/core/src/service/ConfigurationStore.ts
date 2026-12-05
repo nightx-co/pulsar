@@ -74,7 +74,9 @@ export class ConfigurationStore {
 
         configValidator(this._config, this.logger);
 
-        this.initialSnapshot = Object.freeze(JSON.parse(JSON.stringify(this._config)));
+        const { storage, onEvents, integrations, ...config } = this._config;
+
+        this.initialSnapshot = Object.freeze(JSON.parse(JSON.stringify(config)));
     }
 
     private ensureInitialized() : asserts this is { _config: EngineConfig } {
