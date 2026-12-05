@@ -38,7 +38,7 @@ Work per tick is bounded at both the queue level and the engine level so individ
 
 ### Queue-Level Controls
 
-Each queue defines its own ordering mode (`STANDER` or `fifo`), concurrency, batch size, per-tick job ceiling, cycle tick limit, job visibility timeout, timing profile, pooler, and consumer delivery method (HTTP endpoint or in-process handler function):
+Each queue defines its own queue type (`STANDARD`), concurrency, batch size, per-tick job ceiling, cycle tick limit, visibility timeout (`sleep`), timing profile, pooler, and consumer delivery method (HTTP endpoint, socket, or in-process callback):
 
 * **Worker batching:** Requested jobs scale with `concurrency × n`, capped by `maxJobsPerTick` so a single tick never pulls beyond the queue's configured ceiling.
 * **Queue cycle limit:** `cycleTickLimit` caps how many ticks a single queue can execute during one engine execution cycle, preventing unbounded execution in short-lived environments.

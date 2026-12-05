@@ -19,7 +19,7 @@ Choosing the runtime is your most consequential setup decision because runtime a
 ### 2. Align Storage Drivers & Connection Protocols
 Storage choices must match both the runtime environment and how your engine and consumers connect:
 
-**Connection protocols by runtime:** In persistent runtimes, use TCP for PostgreSQL and Redis (when enabled); `POSTGRES_NOTIFY` specifically requires a direct persistent PostgreSQL TCP connection. In serverless and V8 isolate runtimes, use PostgreSQL `transactional` or `session` connections and Redis HTTP/REST, because raw TCP is unsupported or can exhaust connection limits.
+* **Connection protocols by runtime:** In persistent runtimes, use TCP for PostgreSQL and Redis (when enabled); `POSTGRES_NOTIFY` specifically requires a direct persistent PostgreSQL TCP connection. In serverless and V8 isolate runtimes, use PostgreSQL `transactional` or `session` connections and Redis HTTP/REST, because raw TCP is unsupported or can exhaust connection limits.
 * **Shared engine and consumer state:** Storage backed consumers (such as `HttpWorker`) and the Pulsar engine must generally use the same storage and unified storage configuration only the connection protocol should differ by runtime (for example, a serverless consumer should still avoid TCP even when the engine runs persistently). If the engine uses Redis while a storage backed consumer does not then the engine can stall because the consumer cannot deregister worker IDs. By contrast, `DependentWorker` is storage free and proxies lifecycle operations over HTTP rather than using local storage and API keys must match across the engine and consumers.
 
 ### 3. Set Core Identity, Swarm Limits, & Lifecycle Hooks

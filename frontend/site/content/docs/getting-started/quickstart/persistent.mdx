@@ -20,7 +20,8 @@ Learn how to initialize storage drivers, define queues, and start the Pulsar eng
         Import the main `Pulsar` engine along with the required storage drivers and unified storage abstractions.
 
         ```typescript title="src/index.ts"
-        import { Pulsar, PulsarRuntime, IsolateInstance } from "@nightx.co/pulsar";
+        import { Pulsar, PulsarRuntime, shutdownListener } from "@nightx.co/pulsar";
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
         import { createPulsarRequestHandler } from "@nightx.co/pulsar/server";
         import { PulsarLoggerIntegrations, PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
         ```

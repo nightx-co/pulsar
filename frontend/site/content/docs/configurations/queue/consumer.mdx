@@ -190,11 +190,13 @@ async function startDispatchListener() {
         jobs: unknown;
       };
 
-      // storage configuration must be same as engine,
-      // Process `jobs` here...
-
-      // always deregister after [consumer code] ends.
-      await unifiedStorage.repository.deregisterWorker(workerId, queue); // [!code highlight]
+      try {
+        // Process `jobs` here... 
+      }
+      finally {  
+        // always deregister after [consumer code] ends.
+        await unifiedStorage.repository.deregisterWorker(workerId, queue); // [!code highlight]
+      }
     },
   });
 }
