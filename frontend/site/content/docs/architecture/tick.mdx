@@ -1,8 +1,63 @@
 ---
-
-title: Tick
-description: Running out of time, have to delay writing's
+title: Tick Service
+description: Architecture and execution model of the Pulsar Engine Tick Service
 ---
 
-## Upcoming
----
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Card, Cards } from 'fumadocs-ui/components/card';
+
+# Tick Service
+
+The **Tick Service** is the standalone execution coordinator at the core of the Pulsar Engine. While the Tick Service coordinates execution across the engine, each queue runs its own independent tick process governed by queue configuration, runtime constraints, engine state, and timing budgets.
+
+A **tick** represents a single execution cycle for a queue's tick process: it checks readiness and available capacity, calculates how much work to pull, fetches jobs from PGMQ, dispatches them to configured consumers, updates execution state, and schedules the next tick.
+
+## Tick Types and Execution Flow
+
+Each tick follows a standard sequence—evaluate readiness and eligibility, calculate work capacity, pull jobs from PGMQ, dispatch to consumers, update execution state, and schedule the next tick—though the actual work performed depends on the tick type:
+
+<Cards>
+  <Card title="Active Tick">
+    Runs the full sequence when a queue is ready, has available worker capacity, and finds runnable jobs in PGMQ.
+  </Card>
+  <Card title="Empty Tick">
+    Occurs when no jobs are available in PGMQ or all worker slots are full. Skips pulling and dispatching, performing only minimal state and timing checks.
+  </Card>
+  <Card title="Deferred Tick">
+    Scheduled for a future timestamp when jobs are deferred rather than immediately runnable, avoiding unnecessary polling until their execution window arrives.
+  </Card>
+</Cards>
+
+When consecutive **empty ticks** reach a configured threshold and state transition policies are enabled, the queue automatically shifts to a slower timing profile (such as `RELAXED` or `ULTRA_EFFICIENT`), reducing database queries, CPU usage, and memory overhead.
+
+## Work Capacity and Limits
+
+Work per tick is bounded at both the queue level and the engine level so individual queues or traffic bursts do not overwhelm workers or the database.
+
+### Queue-Level Controls
+
+Each queue defines its own ordering mode (`STANDER` or `fifo`), concurrency, batch size, per-tick job ceiling, cycle tick limit, job visibility timeout, timing profile, pooler, and consumer delivery method (HTTP endpoint or in-process handler function):
+
+* **Worker batching:** Requested jobs scale with `concurrency × n`, capped by `maxJobsPerTick` so a single tick never pulls beyond the queue's configured ceiling.
+* **Queue cycle limit:** `cycleTickLimit` caps how many ticks a single queue can execute during one engine execution cycle, preventing unbounded execution in short-lived environments.
+
+### Engine-Level Controls
+
+Global limits enforce boundaries across all queues running within the same Pulsar Engine instance:
+
+* **Global job and concurrency ceilings:** `globalMaxJobsPerTick` restricts total jobs pulled across all queues in a single tick, while `maxGlobalConcurrency` caps total active workers engine-wide.
+* **Global cycle limit:** The engine-level `cycleTickLimit` caps cumulative ticks across all queues within a single execution cycle. Once reached, the cycle terminates and can restart according to the runtime and self-invocation configuration.
+* **Queue execution mode:** `tickConcurrency` controls whether multiple queues execute ticks `sequential`ly (one queue finishes before the next starts) or in `parallel` (eligible queue ticks run concurrently within resource limits).
+
+## State, Clock, and Runtime Awareness
+
+<Callout type="info">
+The Tick Service never schedules ticks blindly—every tick is gated by state readiness, timing budgets, and the active runtime environment.
+</Callout>
+
+* **Timing profiles:** Queues use predefined profiles (`REALTIME`, `STANDARD`, `BALANCED`, `RELAXED`, `ULTRA_EFFICIENT`) or custom polling intervals to control execution cadence independently per queue.
+* **Finite State Machine (FSM) readiness:** A queue does not start executing ticks until its FSM state is `ready`. For example, if a queue uses a socket consumer that has not connected yet, tick execution holds until the worker connects and transitions the queue to `ready`.
+* **Clock service and runtime windows:** The clock service tracks remaining execution time and historical tick durations to estimate the average duration of the next tick. Across persistent runtimes, serverless containers, and isolate-based serverless runtimes (such as V8 isolates), this determines whether another tick fits safely within the remaining runtime window.
+* **Self-invocation:** In runtimes with finite execution lifetimes, the engine can invoke itself via `selfURL` when a cycle ends so processing continues seamlessly in a new execution cycle.

@@ -22,6 +22,6 @@ Pass `selfURL` inside the `engine` object when running in a serverless or isolat
 const engine = new Pulsar({
     runtime: PulsarRuntime.SERVERLESS,
     engine: {
-        selfURL: "host-endpoint", // [!code highlight]
+        selfURL: "https://your-host.example.com/pulsar", // [!code highlight]
     }
 });

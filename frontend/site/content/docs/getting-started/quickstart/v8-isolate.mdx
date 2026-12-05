@@ -24,6 +24,7 @@ Learn how to configure Pulsar for short lived, request driven **V8 Isolate** env
         ```typescript title="src/setup.ts"
         import { Pulsar, PulsarRuntime, IsolateInstance } from "@nightx.co/pulsar";
         import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
+        import { createPulsarRequestHandler } from "@nightx.co/pulsar/server";
         ```
     </Step>
 
@@ -41,7 +42,7 @@ Learn how to configure Pulsar for short lived, request driven **V8 Isolate** env
 
         // Optional : Redis cache driver for high throughput and reduce database load
         const cacheStorage = new RedisDriver({
-            connectionProtocol: "http",
+            protocol: "http",
             token : 'example_token',
             url : 'http://127.0.0.1:8079'
         })
@@ -161,6 +162,7 @@ Learn how to configure Pulsar for short lived, request driven **V8 Isolate** env
             getEngine,
             instanceId,
             unifiedStorage,
+            isolate,
             apiKey
         })
         ```
@@ -188,7 +190,7 @@ Learn how to configure Pulsar for short lived, request driven **V8 Isolate** env
                 headers: {
                     "Content-Type": "application/json",
                 },
-                200,
+                status: 200,
             });
         })
         ```
@@ -211,10 +213,9 @@ Learn how to configure Pulsar for short lived, request driven **V8 Isolate** env
         </Callout>
 
         ```typescript title="src/setup.ts"
-        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar-client/storage";
-        import { Worker } from "@nightx.co/pulsar-client/class";
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage, HttpWorker } from "@nightx.co/pulsar-client";
 
-        const PULSAR_API_KEY = process.env.PULSAR_API_KEY as string;
+        const PULSAR_API_KEY = Deno.env.get("PULSAR_API_KEY") as string;
 
         const postgresDriver = new PostgresDriver({
             connectionProtocol: "transactional",
@@ -236,7 +237,7 @@ Learn how to configure Pulsar for short lived, request driven **V8 Isolate** env
         const queue = "order_processing";
 
         export const worker = new HttpWorker(queue, {
-            apiKey : API_KEY,
+            apiKey : PULSAR_API_KEY,
             storage : unifiedStorage,
             concurrency : 1,
         })

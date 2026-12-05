@@ -20,8 +20,9 @@ Learn how to initialize storage drivers, define queues, and start the Pulsar eng
         Import the main `Pulsar` engine along with the required storage drivers and unified storage abstractions.
 
         ```typescript title="src/index.ts"
-        import { Pulsar, PulsarRuntime, shutdownListener } from "@nightx.co/pulsar";
-        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
+        import { Pulsar, PulsarRuntime, IsolateInstance } from "@nightx.co/pulsar";
+        import { createPulsarRequestHandler } from "@nightx.co/pulsar/server";
+        import { PulsarLoggerIntegrations, PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
         ```
     </Step>
 
@@ -39,7 +40,7 @@ Learn how to initialize storage drivers, define queues, and start the Pulsar eng
 
         // Optional : Redis cache driver for high throughput and reduce database load
         const cacheStorage = new RedisDriver({
-            connectionProtocol: "tcp",
+            protocol: "tcp",
             connectionString: "127.0.0.1:6379",
         })
 
@@ -159,8 +160,7 @@ Learn how to initialize storage drivers, define queues, and start the Pulsar eng
         </Callout>
 
         ```typescript title="src/index.ts"
-        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar-client/storage";
-        import { Worker } from "@nightx.co/pulsar-client/class";
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage, Worker } from "@nightx.co/pulsar-client";
 
         const PULSAR_API_KEY = process.env.PULSAR_API_KEY as string;
 

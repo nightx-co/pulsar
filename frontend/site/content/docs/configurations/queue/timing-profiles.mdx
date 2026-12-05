@@ -31,7 +31,7 @@ Every `TimingProfile` defines four millisecond thresholds:
 | `RELAXED` | `5,000ms` (`5s`) | `10,000ms` (`10s`) | `20,000ms` (`20s`) | `60,000ms` (`60s`) |
 | `ULTRA_EFFICIENT` | `10,000ms` (`10s`) | `100,000ms` (`100s`) | `120,000ms` (`120s`) | `60,000ms` (`60s`) |
 
-> Note: In `ULTRA_EFFICIENT`, `saturatedTickDelayMs` (`100,000ms`) and `idleTickDelayMs` (`120,000ms`) exceed `maxNextTickDelayMs` (`60,000ms`), so those longer waits hand off to `onFutureSchedule` rather than staying scheduled on an in-process timer.
+> Note: `maxNextTickDelayMs` applies when a delayed job's `nextVisibleAt` is too far away; saturated and idle waits use their configured in-process timers, including the longer waits in `ULTRA_EFFICIENT`.
 
 ## Choosing a Profile
 
@@ -82,4 +82,4 @@ Minimal polling footprint designed to keep idle and saturated queues nearly sile
 
 ### `CUSTOM`
 
-Use `CUSTOM` when none of the built-in presets match your workload requirements and you want to configure `activeTickDelayMs`, `saturatedTickDelayMs`, `idleTickDelayMs`, and `maxNextTickDelayMs` directly.
+Provide a custom `TimingProfile` object when none of the built-in presets match your workload requirements, configuring `activeTickDelayMs`, `saturatedTickDelayMs`, `idleTickDelayMs`, and `maxNextTickDelayMs` directly.

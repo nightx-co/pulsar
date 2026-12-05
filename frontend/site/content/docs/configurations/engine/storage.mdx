@@ -33,7 +33,7 @@ By decoupling storage strategies from engine execution logic, Pulsar lets you dy
 
         // Optional : Redis cache driver for high throughput and reduce database load
         const cacheStorage = new RedisDriver({
-            connectionProtocol: "tcp",
+            protocol : "tcp",
             connectionString: "127.0.0.1:6379",
         })
 
@@ -56,7 +56,7 @@ By decoupling storage strategies from engine execution logic, Pulsar lets you dy
         })
          
         const cacheStorage = new RedisDriver({
-            connectionProtocol: "http",
+            protocol : "http",
             token : 'example_token',
             url : 'http://127.0.0.1:8079'
         })
@@ -94,14 +94,14 @@ The `RedisDriver` supports both stateful **TCP connections** (ideal for EC2, Doc
 
 | Parameter | Type | Required? | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `connectionProtocol` | `"tcp"` | **Yes** | — | Explicitly selects TCP socket transport. |
+| `protocol` | `"tcp"` | **Yes** | — | Explicitly selects TCP socket transport. |
 | `connectionString` | `string` | **Yes** | — | Redis URI formatted as `redis://[user]:[password]@[host]:[port]`. |
 
 #### 2. HTTP / REST Protocol Options (`protocol: "http"`)
 
 | Parameter | Type | Required? | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `connectionProtocol` | `"http"` | **Yes** | — | Explicitly selects stateless HTTP/REST requests (e.g., Upstash Redis API). |
+| `protocol` | `"http"` | **Yes** | — | Explicitly selects stateless HTTP/REST requests (e.g., Upstash Redis API). |
 | `url` | `string` | **Yes** | — | The HTTP endpoint URL for the Redis REST REST API provider. |
 | `token` | `string` | **Yes** | — | Bearer authentication token for authorization. |
 

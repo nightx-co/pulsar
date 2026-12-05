@@ -22,6 +22,7 @@ Learn how to configure Pulsar for stateless **Serverless VM** execution environm
         ```typescript title="src/setup.ts"
         import { Pulsar, PulsarRuntime } from "@nightx.co/pulsar";
         import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
+        import { createPulsarRequestHandler } from "@nightx.co/pulsar/server";
         ```
     </Step>
 
@@ -39,7 +40,7 @@ Learn how to configure Pulsar for stateless **Serverless VM** execution environm
 
         // Optional : Redis cache driver for high throughput and reduce database load
         const cacheStorage = new RedisDriver({
-            connectionProtocol: "http",
+            protocol: "http",
             token : 'example_token',
             url : 'http://127.0.0.1:8079'
         })
@@ -129,13 +130,6 @@ Learn how to configure Pulsar for stateless **Serverless VM** execution environm
                     healthCheckIntervalSec : 15,
                     cycleTickLimit : 1000,
                     tickConcurrency : "sequential"
-                },
-                integrations : [PulsarLoggerIntegrations, PulsarEventsIntegrations],
-                logger : {
-                    log : console.log,
-                    error : console.error,
-                    warn : console.warn,
-                    debug : console.debug,
                 }
             })
         }
@@ -203,8 +197,7 @@ Learn how to configure Pulsar for stateless **Serverless VM** execution environm
         </Callout>
 
         ```typescript title="src/setup.ts"
-        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar-client/storage";
-        import { Worker } from "@nightx.co/pulsar-client/class";
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage, HttpWorker } from "@nightx.co/pulsar-client";
 
         const PULSAR_API_KEY = process.env.PULSAR_API_KEY as string;
 
@@ -214,7 +207,7 @@ Learn how to configure Pulsar for stateless **Serverless VM** execution environm
         })
          
         const cacheStorage = new RedisDriver({
-            connectionProtocol: "http",
+            protocol: "http",
             token : 'example_token',
             url : 'http://127.0.0.1:8079'
         })
@@ -228,7 +221,7 @@ Learn how to configure Pulsar for stateless **Serverless VM** execution environm
         const queue = "order_processing";
 
         export const worker = new HttpWorker(queue, {
-            apiKey : API_KEY,
+            apiKey : PULSAR_API_KEY,
             storage : unifiedStorage,
             concurrency : 1,
         })
