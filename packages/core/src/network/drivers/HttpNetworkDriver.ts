@@ -1,3 +1,8 @@
+/*
+    Runtime: Persistent only.
+    This module is intended exclusively for persistent execution contexts.
+*/
+
 import msgpack from '@msgpack/msgpack';
 import { HttpFetchHandler } from '../helpers/httpFetchHandler';
 import { RuntimeEventBridge } from '../../subsys/RuntimeEventBridge';
@@ -94,7 +99,6 @@ export class HttpNetworkDriver extends BaseNetworkDriver {
                 switch (status) {
                     case 400:
                         this.logger.warn(`Bad request (${status}) dispatching jobs to ${consumer.url}`);
-                        CircuitBreakerFSM.handleFailedDispatch(queue);
                         break;
                     
                     case 429:
@@ -103,12 +107,10 @@ export class HttpNetworkDriver extends BaseNetworkDriver {
                     
                     case 500:
                         this.logger.warn(`Internal server error (${status}) dispatching jobs to ${consumer.url}`);
-                        CircuitBreakerFSM.handleFailedDispatch(queue);
                         break;
 
                     default :
                         this.logger.warn(`HTTP failure (${status}) dispatching jobs to ${consumer.url}`);
-                        CircuitBreakerFSM.handleFailedDispatch(queue);
                         break;
                 }
         

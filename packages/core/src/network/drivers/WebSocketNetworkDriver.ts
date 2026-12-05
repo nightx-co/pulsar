@@ -1,3 +1,8 @@
+/*
+    Runtime: Persistent only.
+    This module is intended exclusively for persistent execution contexts.
+*/
+
 import msgpack from '@msgpack/msgpack';
 import { PulsarEventBus } from '../../service/PulsarEventBus';
 import { BaseNetworkDriver } from "../abstract/BaseNetworkDriver";

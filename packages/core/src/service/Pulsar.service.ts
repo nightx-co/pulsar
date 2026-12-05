@@ -149,6 +149,7 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
             await this.releaseExecutionLock(this.lockKey, this.currentExecutionId);
         }
 
+        await this.storage.ops.unsubscribeAllDatabaseEvents();
         await this.storage.ops.pingHealthCheck();
         await this.storage.disconnect();
     }

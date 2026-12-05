@@ -172,6 +172,7 @@ export class PersistentRuntime extends PulsarRuntimeCore {
     override async onTimeExceed(ctx : IRuntimeExecutionContext) {}
     
     public override clearDeferredTimers(queue : string) {
+        this.deferredTickEvaluator.stopRuntimeWatchdog();
         queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
     }
 

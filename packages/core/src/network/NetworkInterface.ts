@@ -1,3 +1,8 @@
+/*
+    Runtime: Persistent only.
+    This module is intended exclusively for persistent execution contexts.
+*/
+
 import { serve } from "crossws/server";
 import EventEmitter from "eventemitter3";
 import { LoggerService } from "../subsys/LoggerService";

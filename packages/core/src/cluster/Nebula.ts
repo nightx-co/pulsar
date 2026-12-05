@@ -1,3 +1,9 @@
+/*
+    THIS FILE IS CURRENTLY UNUSED AND RESERVED FOR FUTURE IMPLEMENTATION PENDING FURTHER FEEDBACK.
+    ONCE PULSAR REACHES STABILITY AND NEBULA IS DEVELOPED, THE NEBULA CLIENT WILL BE REQUIRED FOR INTEGRATION.
+    AT PRESENT, THIS MODULE SERVES AS A PLACEHOLDER WITH MINIMAL FUNCTIONALITY.
+*/
+
 import type { EngineSwarmConfig } from "../types/base.types.ts";
 import type { QueueModule } from "../helpers/defineQueue";
 import type { Pulsar } from "../service/Pulsar.service";

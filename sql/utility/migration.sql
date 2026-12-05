@@ -79,7 +79,6 @@ CREATE SEQUENCE IF NOT EXISTS pulsar.unlogged_queue_locks_fencing_token_seq
 
 CREATE TABLE IF NOT EXISTS pulsar.queue_locks (
     queue_name        TEXT PRIMARY KEY,
-    locked_until     TIMESTAMPTZ NOT NULL,
     fencing_token    INTEGER NOT NULL DEFAULT 1,
     last_valid_token INTEGER DEFAULT 0
 );
@@ -394,12 +393,10 @@ BEGIN
         RETURN NULL;
     END IF;
 
-    INSERT INTO pulsar.queue_locks (queue_name, locked_until, fencing_token, last_valid_token)
-    VALUES (v_queue_name, clock_timestamp() + INTERVAL '30 seconds', 1, 0)
+    INSERT INTO pulsar.queue_locks (queue_name, fencing_token, last_valid_token)
+    VALUES (v_queue_name, 1, 0)
     ON CONFLICT (queue_name) DO UPDATE
-        SET locked_until  = clock_timestamp() + INTERVAL '30 seconds',
-            fencing_token = pulsar.queue_locks.fencing_token + 1
-        WHERE pulsar.queue_locks.locked_until <= clock_timestamp()
+        SET fencing_token = pulsar.queue_locks.fencing_token + 1
     RETURNING fencing_token INTO v_fencing_token;
 
     IF v_fencing_token IS NULL THEN

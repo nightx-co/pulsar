@@ -151,6 +151,18 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
 
                 const totalJobs = metrics.total;
 
+                if (totalJobs === 0) {
+                    this.logger.log(`[Engine] : Queue ${queue} is empty (total: 0) using ${pooler} pooler. Halting tick.`)
+
+                    if(pooler == "event-driven-pooler") {
+                        const lockKey = `lock:edp:${queue}`;
+
+                        await this.storage.repository.releaseQueueLock(lockKey, this.runtimeContext.currentExecutionId);
+                        await this.storage.repository.clearDispatchPending(lockKey);
+                        continue;
+                    }
+                }
+
                 if (metrics.delayedJobs > 0 && metrics.nextVisibleAt) {
                     const delayMs = metrics.nextVisibleAt - Date.now();
                     if (delayMs > 0) {
@@ -216,6 +228,7 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
     }
 
     public override clearDeferredTimers(queue : string) {
+        this.deferredTickEvaluator.stopRuntimeWatchdog();
         queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
     }
 

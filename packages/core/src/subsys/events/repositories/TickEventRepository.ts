@@ -25,9 +25,15 @@ export class TickEventRepository {
             const queueConfig = config.raw.queues.find(q => q.queue === queue);
             if (!queueConfig) return;
 
+            const runtimeExecutionId = this.memory.kv.get<string>("runtime_execution_id");
+            if (!runtimeExecutionId) {
+                this.logger.error(`[Persistent Runtime] : runtimeExecutionId could not be found. restart/shutdown might get affected.`);
+                return;
+            }
+
             const cleanupEventDrivenPooler = async () => {
                 const lockKey = `lock:edp:${queue}`;
-                await this.ctx.storage.repository.releaseQueueLock(lockKey, this.ctx.executionContext.currentExecutionId);
+                await this.ctx.storage.repository.releaseQueueLock(lockKey, runtimeExecutionId);
                 await this.ctx.storage.repository.clearDispatchPending(lockKey);
             }
 
@@ -45,6 +51,10 @@ export class TickEventRepository {
             tickController.resetQueueState(queue);
 
             if (queueConfig.pooler === "event-driven-pooler") {
+                
+                const metrics = await this.ctx.queueService.getSingleQueueMetrics(queue);
+                if(!metrics) return;
+
                 await cleanupEventDrivenPooler();
                 return;
             }

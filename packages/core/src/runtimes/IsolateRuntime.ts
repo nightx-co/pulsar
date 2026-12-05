@@ -14,8 +14,6 @@ export class IsolateRuntime extends PulsarRuntimeCore {
 
     private deferredTickEvaluator : DeferredTickEvaluator;
 
-    private letRuntimeTimeExcdeedInvoked = false;
-
     constructor(private deps : RuntimeDependencies) {
         super(deps);
 
@@ -144,21 +142,36 @@ export class IsolateRuntime extends PulsarRuntimeCore {
                 
                 const metrics = await this.queueService.getSingleQueueMetrics(queue);
 
-                if(!metrics) continue;
+                if (!metrics || !metrics.queueName) {
+                    this.logger.error(`[Pulsar] : Failed to fetch metrics for ${queue}. Halting queue.`);
+                    this.logger.error(JSON.stringify(metrics));
+                    ctx.endTick(queue);
+                    continue;
+                }
 
                 if (metrics.total === 0) {
                     this.logger.log(`[Engine] : Queue ${queue} is empty (total: 0) using ${pooler} pooler. Halting tick.`)
 
                     if(pooler == "event-driven-pooler") {
-                        ctx.endTick(queue);
+                        const lockKey = `lock:edp:${queue}`;
+
+                        await this.storage.repository.releaseQueueLock(lockKey, this.runtimeContext.currentExecutionId);
+                        await this.storage.repository.clearDispatchPending(lockKey);
                         continue;
-                    }
-                    else {
-                        ctx.endTick(queue);
                     }
                 }
 
                 const totalJobs = metrics.total;
+
+                if (metrics.delayedJobs > 0 && metrics.nextVisibleAt) {
+                    const delayMs = metrics.nextVisibleAt - Date.now();
+                    if (delayMs > 0) {
+                        this.logger.log(`[Isolate Runtime] : Delayed jobs exist for ${queue}. Relying on scheduler's future wakeup in ${Math.ceil(delayMs / 1000)}s.`);
+                        continuationScheduledForCurrentLock = true;
+                        continue;
+                    }
+                }
+
                 const shouldInvoke = await this.storage.repository.evaluateDeadRun(
                     queue,
                     pooler,
@@ -271,13 +284,14 @@ export class IsolateRuntime extends PulsarRuntimeCore {
     }
 
     public override clearDeferredTimers(queue : string) {
+        this.deferredTickEvaluator.stopRuntimeWatchdog();
         queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
     }
 
     private parseLockKey(currentLockKey? : string) {
-        const isEdpLock = currentLockKey?.startsWith("pulsar:lock:edp:") ?? false;
-        const isIdpLock = currentLockKey === "pulsar:lock:idp";
-        const targetEdpQueue = isEdpLock ? currentLockKey?.replace("pulsar:lock:edp:", "") ?? null : null;
+        const isEdpLock = currentLockKey?.startsWith(`lock:edp:`) ?? false;
+        const isIdpLock = currentLockKey === `lock:idp`;
+        const targetEdpQueue = isEdpLock ? currentLockKey?.replace(`lock:edp:`, "") ?? null : null;
 
         return { isEdpLock, isIdpLock, targetEdpQueue };
     }

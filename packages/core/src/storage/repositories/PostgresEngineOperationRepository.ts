@@ -15,6 +15,8 @@ export interface IPulsarPostgresEngineOperationRepository {
     checkFencingTokenValidity(queue : string, token : string | number) : Promise<boolean>;
     verifyAndSyncConfiguration(host : string, instanceId : string, url : string, configurations : IConfigurationObject) : Promise<IConfigSyncResult>;
     subscribeToDatabaseEvents<T extends unknown>(channel : string, onEvent : (event : T) => Promise<void>, onListen?: () => void) : Promise<void>;
+    unsubscribeFromDatabaseEvents(channel : string) : Promise<void>;
+    unsubscribeAllDatabaseEvents() : Promise<void>;
     getPollingQueueEntries(queueName : string, limit : number) : Promise<Array<IPoolQueueEntry>>;
     deletePollingQueueEntry(id : number) : Promise<void>;
 }
@@ -30,8 +32,14 @@ export interface IPoolQueueEntry {
     created_at : string;
 }
 
+type ListenerHandle = {
+    unlisten: () => Promise<void> | void;
+    state? : unknown;
+}
+
 export class PostgresEngineOperationRepository implements IPulsarPostgresEngineOperationRepository {
     private readonly logger : ILogger;
+    private listeners = new Map<string, ListenerHandle>();
     
     constructor(private driver : PostgresDriver) {
         this.logger = new LoggerService();
@@ -225,7 +233,11 @@ export class PostgresEngineOperationRepository implements IPulsarPostgresEngineO
     }
 
     async subscribeToDatabaseEvents<T extends unknown>(channel : string, onEvent : (event : T) => Promise<void>, onListen?: () => void) {
-        await this.sql.listen(channel, async (payload) => {
+        if (this.listeners.has(channel)) {
+            await this.unsubscribeFromDatabaseEvents(channel);
+        }    
+
+        const listener = await this.sql.listen(channel, async (payload) => {
             try {
                 const data = JSON.parse(payload);
                 await onEvent(data as T);
@@ -233,7 +245,28 @@ export class PostgresEngineOperationRepository implements IPulsarPostgresEngineO
             catch (err) {
                 this.logger.error("[TcpListenTransport] : Failed to parse payload:", err);
             }
-        }, onListen)
+        }, onListen);
+
+        this.listeners.set(channel, listener);
+    }
+
+    async unsubscribeFromDatabaseEvents(channel : string) {
+        const listener = this.listeners.get(channel);
+        if (!listener) return;
+    
+        this.listeners.delete(channel);
+    
+        try {
+            await listener.unlisten();
+        }
+        catch (err) {
+            this.logger.error(`[TcpListenTransport] : Failed to unsubscribe from channel "${channel}":`, err)
+        }
+    }
+
+    async unsubscribeAllDatabaseEvents() {
+        const channels = Array.from(this.listeners.keys());
+        await Promise.all(channels.map((channel) => this.unsubscribeFromDatabaseEvents(channel)));
     }
 
     async getPollingQueueEntries(queueName : string, limit : number = 10) : Promise<Array<IPoolQueueEntry>> {
