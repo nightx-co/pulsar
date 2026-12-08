@@ -130,11 +130,17 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
                 }
 
                 if(eventType === "SOMETHING_WRONG") {
-                    const { data, err, message, status } = decodedPayload.data as { message : string, data : any, err : any, status : number };
+                    const { message, err, status } = decodedPayload.data as { message: string, err: any, status: number };
                     
-                    if(status == 200) this.logger.warn(`${message}`, err);
-                    if(status <= 400) this.logger.warn(`${message}`, err);
-                    if(status >= 400) this.logger.error(`${message}`, err);
+                    if (status >= 400) this.logger.error(`[Worker] :  ${message}`, err ?? '');
+                    else this.logger.warn(`[Worker] :  ${message}`, err ?? '');
+
+                    if (status === 401) {
+                        this.maxReconnectAttempts = 0;
+                        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+                        this.socket?.close();
+                    }
+                    
                 }
             }
         }
@@ -157,13 +163,5 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
 
     public async deregister(workerId : string) {
         await this.storage.repository.deregisterWorker(workerId, this.queueName);
-    }
-
-    async pause() {
-        this.logger.log(`Worker for queue "${this.queueName}" paused.`);
-    }
-
-    async resume() {
-        this.logger.log(`Worker for queue "${this.queueName}" resumed.`);
     }
 }

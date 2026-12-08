@@ -29,7 +29,7 @@ export type BaseEngineConfig = {
      */
     apiKey : string;
 
-    nebula?: NebulaClusterConfig;
+    //nebula?: NebulaClusterConfig;
 
     /**
      * The unified storage layer responsible for state management, queue operations, and distributed locks.

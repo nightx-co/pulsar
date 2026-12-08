@@ -85,8 +85,6 @@ V8 Isolate platforms (such as Cloudflare Workers or Edge Isolates) introduce two
 
 Pulsar tracks both levels. The internal Clock manages the invocation boundary, while isolate-level state tracks total isolate aging.
 
-When `cycleTickLimit` is reached or isolate health thresholds near their safety margin, Pulsar halts processing and enters its restart flow. The engine intentionally delays self-invocation slightly so the host platform can recycle the expiring isolate, ensuring the next cycle lands on a fresh execution environment.
-
 ### Persistent Runtime Lifecycle
 
 In long-running Node.js/Deno processes, Docker containers, or VPS instances, host timeouts do not exist.

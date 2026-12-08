@@ -1,3 +1,8 @@
+/*
+    Runtime: Persistent only.
+    This module is intended exclusively for persistent execution contexts.
+*/
+
 import { config } from "../service/ConfigurationStore";
 import { QueueFSM } from "../fsm/domain/QueueFSM";
 import { createRuntimeCacheStorage, type RuntimeCacheStorage } from "./RuntimeCacheStorage";

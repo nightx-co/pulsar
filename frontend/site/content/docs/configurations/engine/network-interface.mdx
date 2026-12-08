@@ -1,0 +1,43 @@
+---
+title: Network Interface
+description: Configure how the engine exposes HTTP and socket endpoints for external triggers and consumer transport.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+`networkInterface` configures the internal protocol server—HTTP, socket or both—that the Pulsar engine opens for operational communication.
+
+## When Is It Needed?
+
+Whether `networkInterface` is required depends on your execution runtime:
+
+* **Not required for serverless and V8 isolates:** In serverless functions or Edge/V8 isolate runtimes execution relies on HTTP self invocation rather than maintaining a long lived protocol listener.
+* **Required for persistent runtimes:** When `runtime` is set to `PulsarRuntime.PERSISTENT` configure `networkInterface` so the engine can bind its transport listeners.
+
+## Usage
+
+Configure `networkInterface` inside `engine` when running a persistent server runtime:
+
+```ts title="engine.ts"
+const engine = new Pulsar({
+    runtime: PulsarRuntime.PERSISTENT,
+    networkInterface: {
+        mode: "hybrid",
+        port: 4501,
+    },
+});
+```
+
+### Configuration Details
+
+* **`port`**: Sets the port number used by the HTTP listener, socket listener or both.
+* **`mode`** (`"http" | "websocket" | "hybrid"`): Controls which transport protocols are exposed. `"hybrid"` is generally recommended over `"http"` or `"websocket"` alone when supporting mixed consumer setups.
+
+<Callout type="warn">
+    Match `mode` to your queues' consumer configurations. For example, if three queues use `http` consumers and one uses a `socket` consumer while `mode` is set to `"http"`, the socket consumer will not receive jobs, causing silent delivery failures. The reverse applies if a consumer requires HTTP and only `"socket"` is enabled.
+</Callout>
+
+### How HTTP and Socket Modes Behave
+
+* **HTTP (`"http"` or `"hybrid"`):** Exposes an HTTP endpoint on the host machine so databases, webhooks or external services can send signals, events or requests to the engine.
+* **Socket (`"socket"` or `"hybrid"`):** Opens a TCP socket listener to handle communication between the Pulsar engine and connected socket consumers.

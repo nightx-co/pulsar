@@ -1,6 +1,6 @@
 ---
 title: Persistent
-description: Set up and run your first Pulsar queue using a persistent runtime environment.
+description: Set up and run your first Pulsar using a persistent runtime environment.
 ---
 
 import { Cards, Card } from 'fumadocs-ui/components/card';
@@ -14,124 +14,187 @@ Learn how to initialize storage drivers, define queues, and start the Pulsar eng
 ---
 
 <Steps>
-  <Step>
-    ### Import Pulsar Core and Storage Modules
+    <Step>
+        ### Import Pulsar Core and Storage Modules
 
-    Import the main `Pulsar` engine along with the required storage drivers and unified storage abstractions.
+        Import the main `Pulsar` engine along with the required storage drivers and unified storage abstractions.
 
-    ```typescript title="src/index.ts"
-    import { Pulsar, PulsarRuntime } from "pulsar";
-    import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from "pulsar/storage";
-    import { createQueue } from "pulsar";
-    ```
-  </Step>
+        ```typescript title="src/index.ts"
+        import { Pulsar, PulsarRuntime, shutdownListener } from "@nightx.co/pulsar";
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
+        import { createPulsarRequestHandler } from "@nightx.co/pulsar/server";
+        import { PulsarLoggerIntegrations, PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
+        ```
+    </Step>
 
-  <Step>
-    ### Initialize Storage and Drivers
+    <Step>
+        ### Initialize Storage and Drivers
 
-    Configure your primary PostgreSQL driver and an optional Redis cache driver. Combine them using `PulsarUnifiedStorage`.
+        Configure your primary PostgreSQL driver and an optional Redis cache driver. Combine them using `PulsarUnifiedStorage`.
 
-    ```typescript title="src/index.ts"
-    // Optional: Redis cache driver for ultra-low latency caching
-    const cacheStorage = new RedisDriver({
-      protocol: "tcp",
-      keyPrefix: "pulsar",
-      connectionString: "127.0.0.1:6379",
-    });
+        ```typescript title="src/index.ts"
+        // Required : PostgreSQL driver for persistent state and message queue storage
+        const postgresDriver = new PostgresDriver({
+            connectionString: "postgresql://postgres:password@localhost:5432/postgres",
+            connectionProtocol: "tcp",
+        })
 
-    // Required: PostgreSQL driver for persistent state and message queue storage
-    const postgresDriver = new PostgresDriver({
-      connectionString: "postgresql://postgres:password@localhost:5432/postgres",
-      unloggedTableSchema: "pulsar_engine",
-    });
+        // Optional : Redis cache driver for high throughput and reduce database load
+        const cacheStorage = new RedisDriver({
+            protocol: "tcp",
+            connectionString: "127.0.0.1:6379",
+        })
 
-    // Combine drivers into unified storage
-    const unifiedStorage = new PulsarUnifiedStorage({
-      cache: cacheStorage,
-      db: postgresDriver,
-      strategy: "AUTO",
-    });
-    ```
+        const unifiedStorage = new PulsarUnifiedStorage({
+            cache: cacheStorage,
+            db: postgresDriver,
+            strategy: "AUTO",
+        })
+        ```
 
-    <Callout type="info" title="Redis is Optional">
-      Redis caching is optional. To learn more about how caching strategies work, see the [Unified Storage System](/docs/core-concepts/unified-storage) documentation.
-    </Callout>
-  </Step>
+        <Callout type="info" title="Redis is Optional but recommended">
+            Redis caching is optional. To learn more about how caching strategies work, see the [Unified Storage System](/docs/core-concepts/unified-storage) documentation.
+        </Callout>
+    </Step>
 
-  <Step>
-    ### Define Your Queues
+    <Step>
+        ### Define Your Queues
 
-    Create your queue configurations inside a dedicated queue file (e.g., `queue.ts`).
+        You can create your queue configurations inside a dedicated queue file (e.g., `queue.ts`).
 
-    ```typescript title="src/queue.ts"
-    import { createQueue } from "pulsar";
+        ```typescript title="src/queue.ts"
+        import { createQueue } from "@nightx.co/pulsar";
 
-    export const Queue1 = createQueue({
-      queue: "q_1",
-      type: "STANDARD",
-      concurrency: 10,
-      cycleTickLimit: 10,
-      maxJobsPerTick: 1000,
-      n: 10,
-      sleep: 10,
-      // Preset options: REALTIME | STANDARD | RELAXED | ULTRA_EFFICIENT | BALANCED | CUSTOM
-      profile: {
-        activePollMs: 100,
-        backoffPollMs: 100,
-        maxTimerMs: 500,
-        idlePollMs: 100,
-      },
-      // Pooler options: interval-driven-pooler (IDP) | event-driven-pooler (EDP)
-      pooler: "interval-driven-pooler",
-      consumer: {
-        type: "http",
-        url: "http://localhost:9999/test-f",
-        headers: {
-          Authorization: `Bearer ${process.env.SUPABASE_ANON_KEY}`,
-        },
-      },
-    });
-    ```
+        export const orderQueue = createQueue({
+            queue: "order_processing",
+            type: "STANDARD",
+            concurrency: 10,
+            cycleTickLimit: 10,
+            maxJobsPerTick: 1000,
+            n: 10,
+            sleep: 10,
+            profile: "STANDARD",
+            pooler: "interval-driven-pooler",
+            stateTransitionPolicy : {
+                enabled : true,
+                idleThresholdTicks : 5,
+                idleTimingProfile : "RELAXED"
+            },
+            interventionPolicy : "inherit",
+            consumer: {
+                type: "socket"
+            },
+        })
+        ```
 
-    <Callout type="info">
-      For full options and parameter descriptions, check the [Queue Configurations](/docs/configurations/queue/concurrency) guide.
-    </Callout>
-  </Step>
+        <Callout type="info">
+            For full options and parameter descriptions, check the [Queue Configurations](/docs/configurations/queue/concurrency) guide.
+        </Callout>
+    </Step>
 
-  <Step>
-    ### Initialize and Launch the Engine
+    <Step>
+        ### Initialize and Launch the Engine
 
-    Instantiate `Pulsar` passing your runtime type, storage, queues, swarm config, and engine configuration.
+        Instantiate `Pulsar` passing your runtime type, storage, queues, swarm config, and engine configuration.
 
-    ```typescript title="src/index.ts"
-    const engine = new Pulsar({
-      runtime: PulsarRuntime.PERSISTENT,
-      storage: unifiedStorage,
-      queues: [Queue1, Queue2, Queue3],
-      swarmConfig: {
-        maxGlobalConcurrency: 1000,
-        globalMaxJobsPerTick: 100_000,
-      },
-      engine: {
-        selfURL: "[http://host.docker.internal:9999/process-job](http://host.docker.internal:9999/process-job)",
-        selfInvocationMethod: "auto_using_pgnet",
-        selfInvocationIntervalSec: 5,
-        healthCheckIntervalSec: 15,
-        cycleTickLimit: 1000,
-        tickConcurrency: "sequential",
-        lockKey: "pulsar:lock:idp",
-        instanceId: crypto.randomUUID(),
-      },
-    });
+        ```typescript title="src/index.ts"
+        const engine = new Pulsar({
+            runtime: PulsarRuntime.PERSISTENT,
+        
+            storage: unifiedStorage,
+            
+            queues: [
+                orderQueue
+            ],
+        
+            apiKey: PULSAR_API_KEY,
+            instanceId: 'persistent-instance--1',
+        
+            swarmConfig: {
+                maxGlobalConcurrency: 1000,
+                globalMaxJobsPerTick: 100_000,
+            },
+        
+            engine: {
+                cycleTickLimit: 1000,
+                tickConcurrency: "sequential",
+                interventionPolicy: "disabled",
+                healthCheckIntervalSec: 15,
+            },
+        
+            networkInterface: {
+                mode: "hybrid",
+                port: 9001,
+            },
+        
+            eventTriggerStrategy: EventTriggerStrategy.POSTGRES_NOTIFY,
+        })
 
-    // Boot up the engine processing cycle
-    await engine.start();
-    ```
+        engine.start();
 
-    <Callout type="info">
-      For full options and parameter descriptions, check the [Engine Configurations](/docs/configurations/engine/runtime) guide.
-    </Callout>
-  </Step>
+        shutdownListener(engine);
+        ```
+        
+        Finaly Run ```npm run dev```
+
+        <Callout type="info">
+            For full options and parameter descriptions, check the [Engine Configurations](/docs/configurations/engine/runtime) guide.
+        </Callout>
+    </Step>
+
+    <Step>
+        ### Initialize and Launch the Consumer
+
+        A persistent runtime can support both HTTP and WebSocket consumers when configured, though a **Socket consumer** is recommended when the consumer runs on the same server.
+
+        ### Supported Consumer Types
+
+        * **Persistent — HTTP Consumer**
+        * **Persistent — Socket Consumer**
+        * **Persistent — Dependent Worker Consumer**
+
+        <Callout type="warn" title="Shared Configuration Requirement">
+            Certain settings must match between the engine and the consumer, or the connection/execution will fail:
+
+            * **Storage configuration:** Must be identical on both the engine and the consumer. For example, if the engine uses a Redis driver but the consumer does not, the engine can stall because the consumer cannot deregister its worker IDs.
+            * **API keys:** Must match exactly on both sides.
+        </Callout>
+
+        ```typescript title="src/index.ts"
+        import { PostgresDriver, RedisDriver, PulsarUnifiedStorage, Worker } from "@nightx.co/pulsar-client";
+
+        const PULSAR_API_KEY = process.env.PULSAR_API_KEY as string;
+
+        const postgresDriver = new PostgresDriver({
+            connectionProtocol : "tcp",
+            connectionString : process.env.POSTGRES_CONNECTION_URL as string,
+        })
+         
+        const cacheStorage = new RedisDriver({
+            protocol : "tcp",
+            connectionString : process.env.REDIS_CONNECTION_URL as string,
+        })
+
+        const unifiedStorage = new PulsarUnifiedStorage({
+            cache : cacheStorage,
+            db : postgresDriver,
+            strategy : "AUTO",
+        })
+
+        const queue = "order_processing";
+
+        new Worker(queue,
+            async (job) => {
+                await job.ack(true);
+            },
+            { apiKey : PULSAR_API_KEY, storage : unifiedStorage, concurrency : 1, wsConnectionString : 'ws://127.0.0.1:9001', logger : console }
+        );
+        ```
+
+        <Callout type="info">
+            For full options and parameter descriptions, check the [Consumer Configurations](/docs/configurations/engine/runtime) guide.
+        </Callout>
+    </Step>
 </Steps>
 
 ---

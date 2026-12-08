@@ -1,11 +1,11 @@
 import { PulsarRuntimeCore, type RuntimeDependencies } from "../shared/PulsarRuntimeCore.ts";
+import { config } from "../service/ConfigurationStore.ts";
+import { DeferredTickEvaluator } from "../subsys/DeferredTickEvaluator.ts";
+import { PulsarEventBus } from "../service/PulsarEventBus.ts";
 import { PulsarRuntime } from "../types/runtime.types.ts";
 
 import type { EngineQueuesConfig } from "../types/queue.types.ts";
 import type { IRuntimeExecutionContext } from "./runtimeTypes.ts";
-import { config } from "../service/ConfigurationStore.ts";
-import { DeferredTickEvaluator } from "../subsys/DeferredTickEvaluator.ts";
-import { PulsarEventBus } from "../service/PulsarEventBus.ts";
 
 export class IsolateRuntime extends PulsarRuntimeCore {
     public readonly type = "V8_ISOLATE";
@@ -42,14 +42,10 @@ export class IsolateRuntime extends PulsarRuntimeCore {
         const isSafeToContinue = this.deps.clock.isSafeToContinue();
 
         if (!isSafeToContinue) {
-            this.logger.log(`[EngineRuntime] : Ending All Ticks due to time limit.`);
-            
             PulsarEventBus.emit("tick:time-exceeded", {
                 queue,
                 elapsedMs : this.deps.clock.getElapsedTotalTime()
-            });
-
-            PulsarEventBus.emit("tick:cycle-completed", { queue, cycles : 1 });
+            })
             
             return;
         }
@@ -146,21 +142,36 @@ export class IsolateRuntime extends PulsarRuntimeCore {
                 
                 const metrics = await this.queueService.getSingleQueueMetrics(queue);
 
-                if(!metrics) continue;
+                if (!metrics || !metrics.queueName) {
+                    this.logger.error(`[Pulsar] : Failed to fetch metrics for ${queue}. Halting queue.`);
+                    this.logger.error(JSON.stringify(metrics));
+                    ctx.endTick(queue);
+                    continue;
+                }
 
                 if (metrics.total === 0) {
                     this.logger.log(`[Engine] : Queue ${queue} is empty (total: 0) using ${pooler} pooler. Halting tick.`)
 
                     if(pooler == "event-driven-pooler") {
-                        ctx.endTick(queue);
+                        const lockKey = `lock:edp:${queue}`;
+
+                        await this.storage.repository.releaseQueueLock(lockKey, this.runtimeContext.currentExecutionId);
+                        await this.storage.repository.clearDispatchPending(lockKey);
                         continue;
-                    }
-                    else {
-                        ctx.endTick(queue);
                     }
                 }
 
                 const totalJobs = metrics.total;
+
+                if (metrics.delayedJobs > 0 && metrics.nextVisibleAt) {
+                    const delayMs = metrics.nextVisibleAt - Date.now();
+                    if (delayMs > 0) {
+                        this.logger.log(`[Isolate Runtime] : Delayed jobs exist for ${queue}. Relying on scheduler's future wakeup in ${Math.ceil(delayMs / 1000)}s.`);
+                        continuationScheduledForCurrentLock = true;
+                        continue;
+                    }
+                }
+
                 const shouldInvoke = await this.storage.repository.evaluateDeadRun(
                     queue,
                     pooler,
@@ -181,7 +192,7 @@ export class IsolateRuntime extends PulsarRuntimeCore {
 
                 if(isV8Isolate && config.raw.isolate) {
                     const isolate = config.raw.isolate;
-                    const remainingTimeSec = (isolate.remainingTime / 1000);
+                    const remainingTimeSec = isolate.remainingTimeSec;
 
                     const MIN_EXECUTION_TIME_SEC = this.minBootRequirementSec;
 
@@ -264,10 +275,23 @@ export class IsolateRuntime extends PulsarRuntimeCore {
         }
     }
 
+    public override async onTimeExceed(ctx : IRuntimeExecutionContext) {
+        this.logger.log(`[IsolateRuntime] : Runtime Level Time Exceeded. Ending All Active Ticks.`);
+
+        for(const { queue } of ctx.getActiveQueues()) {
+            PulsarEventBus.emit("tick:time-exceeded", { queue, elapsedMs : this.deps.clock.getElapsedTotalTime()});
+        }
+    }
+
+    public override clearDeferredTimers(queue : string) {
+        this.deferredTickEvaluator.stopRuntimeWatchdog();
+        queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
+    }
+
     private parseLockKey(currentLockKey? : string) {
-        const isEdpLock = currentLockKey?.startsWith("pulsar:lock:edp:") ?? false;
-        const isIdpLock = currentLockKey === "pulsar:lock:idp";
-        const targetEdpQueue = isEdpLock ? currentLockKey?.replace("pulsar:lock:edp:", "") ?? null : null;
+        const isEdpLock = currentLockKey?.startsWith(`lock:edp:`) ?? false;
+        const isIdpLock = currentLockKey === `lock:idp`;
+        const targetEdpQueue = isEdpLock ? currentLockKey?.replace(`lock:edp:`, "") ?? null : null;
 
         return { isEdpLock, isIdpLock, targetEdpQueue };
     }

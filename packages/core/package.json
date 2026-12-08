@@ -1,7 +1,12 @@
 {
 	"name": "@nightx.co/pulsar",
-	"version": "1.0.22",
+	"version": "1.0.28",
 	"license": "Apache-2.0",
+	"homepage": "https://pulsar-engine.vercel.app",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/nightx-co/pulsar"
+	},
 	"type": "module",
 	"main": "./dist/index.js",
 	"module": "index.ts",

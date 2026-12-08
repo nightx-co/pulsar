@@ -22,22 +22,40 @@ export class TickEventRepository {
             await shutdown();
         }
         else {
-            this.logger.log("[Pulsar Persistent] : Cycle completed. Resetting state for next execution round.");
-            tickController.resetQueueState(queue);
-
             const queueConfig = config.raw.queues.find(q => q.queue === queue);
             if (!queueConfig) return;
 
-            if (queueConfig.pooler === "event-driven-pooler") {
-                /*
-                    Issue PR(#7) : Persistent EDP locks are acquired but never released after the triggered tick completes,
-                    blocking subsequent events for up to 120 seconds.
-                    Release the lock after the persistent EDP cycle using the same owner that acquired it.
-                */
+            const runtimeExecutionId = this.memory.kv.get<string>("runtime_execution_id");
+            if (!runtimeExecutionId) {
+                this.logger.error(`[Persistent Runtime] : runtimeExecutionId could not be found. restart/shutdown might get affected.`);
+                return;
+            }
 
-                // Fixed : Releasing Queue Lock & Clearing dispatch pending everytime an EDP queue finishes its lifecycle.
-                await this.ctx.storage.repository.releaseQueueLock(`lock:edp:${queueConfig.queue}`, this.ctx.executionContext.currentExecutionId);
-                await this.ctx.storage.repository.clearDispatchPending(`lock:edp:${queueConfig.queue}`);
+            const cleanupEventDrivenPooler = async () => {
+                const lockKey = `lock:edp:${queue}`;
+                await this.ctx.storage.repository.releaseQueueLock(lockKey, runtimeExecutionId);
+                await this.ctx.storage.repository.clearDispatchPending(lockKey);
+            }
+
+            if(this.ctx.executionContext.isShuttingDown) {
+                this.logger.log("[Pulsar Persistent] : Cycle completed. Shutting down because shutdown is already in progress.");
+                this.memory.kv.set('storage-disconnect-ongoing', true);
+
+                if(queueConfig.pooler == "event-driven-pooler") await cleanupEventDrivenPooler();
+
+                await shutdown();
+                return;
+            }
+
+            this.logger.log("[Pulsar Persistent] : Cycle completed. Resetting state for next execution round.");
+            tickController.resetQueueState(queue);
+
+            if (queueConfig.pooler === "event-driven-pooler") {
+                
+                const metrics = await this.ctx.queueService.getSingleQueueMetrics(queue);
+                if(!metrics) return;
+
+                await cleanupEventDrivenPooler();
                 return;
             }
 
@@ -62,10 +80,9 @@ export class TickEventRepository {
         this.ctx.tickController.endTick(queue);
     }
 
-    public async onTimeExceeded() {
-        if (this.ctx.runtimeStrategy.shouldShutdownOnCycleComplete) {
-            await this.ctx.shutdown();
-        }
+    public async onTimeExceeded({ queue } : PulsarEventMap["tick:time-exceeded"]) {
+        this.logger.log(`[Tick] : Ending [${queue}] All Ticks due to time limit.`);
+        this.ctx.tickController.endTick(queue);
     }
 
     public async onHealthCheckRequested() {

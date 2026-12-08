@@ -17,7 +17,6 @@ const postgresDriver = new PostgresDriver({
     connectionString: "postgresql://postgres:password@localhost:5432/postgres",
     //connectionString: "postgres://supabase_admin:app_password@localhost:32775/order_processing_demo_database",
     connectionProtocol : 'tcp',
-    //connectionString: "postgresql://postgres.dmoxbbyveycqzdhimybh:pg8X@w4CQ@tGm!t@aws-0-eu-west-1.pooler.supabase.com:6543/postgres",
 })
 
 const unifiedStorage = new PulsarUnifiedStorage ({
@@ -26,38 +25,22 @@ const unifiedStorage = new PulsarUnifiedStorage ({
     strategy : "AUTO",
 })
 
-async function healthCheck() {
-    const res =await unifiedStorage.healthCheck();
-    console.log(res)
-}
-
-healthCheck()
-
-
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
 //const apiKey = '7PN8SKr2gH7zcZXN4D7SxaVkZJrRomsB4Nm9kwdu0ICKQ3euiWv96w0t2JfzhqZUTiZzUKVxdHpGUnUyhlPGBM1oe1CGfQgfrGfVYfrMeT7Aj8SV5GylMBma5jeEap24';
 
-// new Worker('order_processing_queue',
+// new Worker('q_6',
 //     async (job) => {
-//         await job.ack(false);
+//         job.ack(true);
 //     },
-//     {
-//         removeOnFail : false,
-//         removeOnComplete : true,
-//         storage : unifiedStorage,
-//         concurrency : 1,
-//         wsConnectionString : PULSAR_SOCKET_URL,
-//         apiKey,
-//         reconnectionDelay : 2000
-//     }
+//     { storage : unifiedStorage, concurrency : 1, wsConnectionString : 'http://localhost:4501', apiKey, reconnectionDelay : 2000 }
 // )
 
-// new Worker('q_5',
+// new Worker('q_6',
 //     async (job) => {
 //         console.log(job)
-//         await job.ack(false);
+//         job.ack(false);
 //     },
-//     { removeOnFail : false, removeOnComplete : true, storage : unifiedStorage, concurrency : 1, wsConnectionString : "http://localhost:9500", apiKey, reconnectionDelay : 2000 }
+//     { storage : unifiedStorage, concurrency : 1, wsConnectionString : "http://localhost:4501", apiKey, reconnectionDelay : 2000 }
 // )
 
 // new Worker('q_6',
@@ -84,22 +67,23 @@ const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx
     AND SENDING 200 RIGHT AWAY SOLVES UNNESSECERY REQUEST.
 */
 
-
 Bun.serve({
     port: 3001,
     fetch: handler,
 });
 
-Bun.serve({
-    port: 3009,
-    fetch: handler2,
-});
+// Bun.serve({
+//     port: 3009,
+//     fetch: handler2,
+// });
 
 console.log(`Consumer Sever Listening On Port : 3001`);
 console.log(`Consumer Sever Listening On Port : 3009`);
 
-const httpWorker = new HttpWorker('q_5', { storage : unifiedStorage, concurrency : 1, apiKey });
-const httpWorker2 = new HttpWorker('q_3', { storage : unifiedStorage, concurrency : 1, apiKey });
+//const httpWorker = new HttpWorker('q_5', { storage : unifiedStorage, concurrency : 1, apiKey });
+//const httpWorker2 = new HttpWorker('q_6', { storage : unifiedStorage, concurrency : 1, apiKey });
+
+const httpWorker = new HttpWorker('q_2', { storage : unifiedStorage, concurrency : 1, apiKey });
 
 async function handler(request : Request) : Promise<Response> {
     const userAgent = request.headers.get("user-agent") || "";
@@ -110,7 +94,7 @@ async function handler(request : Request) : Promise<Response> {
 
     await httpWorker.handle(request,
         async (job) => {
-            await job.ack(true);
+            job.ack(true);
         }
     )
 
@@ -129,7 +113,7 @@ async function handler(request : Request) : Promise<Response> {
     )
 }
 
-
+/*
 async function handler2(request : Request) : Promise<Response> {
     const userAgent = request.headers.get("user-agent") || "";
 
@@ -148,3 +132,4 @@ async function handler2(request : Request) : Promise<Response> {
         { status: 200 },
     )
 }
+*/

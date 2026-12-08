@@ -4,6 +4,7 @@ export interface IRuntimeExecutionContext {
     lockKey : string;
     currentExecutionId : string;
     isolateId : string;
+    isShuttingDown : boolean;
     getActiveQueues: () => EngineQueuesConfig[];
     runTick: (queueConfig : EngineQueuesConfig) => Promise<void>;
     endTick: (queue : string) => void;

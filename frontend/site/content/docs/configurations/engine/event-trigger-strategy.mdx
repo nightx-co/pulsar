@@ -1,0 +1,38 @@
+---
+title: Event Trigger Strategy
+description: Configure how event-driven queues receive notifications from PostgreSQL via LISTEN/NOTIFY, pg_net webhooks or table polling.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+`EventTriggerStrategy` defines how the Pulsar engine detects database events and triggers event driven queues.
+
+## Strategies
+
+### `POSTGRES_NOTIFY` (`"POSTGRES_NOTIFY"`)
+
+Uses PostgreSQL `LISTEN/NOTIFY` for realtime, event driven queue triggering.
+
+* **How it works:** The engine maintains a persistent subscription to a PostgreSQL channel. When an event occurs, PostgreSQL broadcasts a notification immediately, triggering queues with minimal latency and no polling overhead.
+
+<Callout type="warn">
+  **Crucial infrastructure requirement:** This strategy requires a **direct, persistent TCP connection URL** for the Postgres driver. Serverless proxies, restricted connection pools, or environments that do not preserve long-lived `LISTEN/NOTIFY` TCP sessions will fail to deliver events.
+</Callout>
+
+### `WEBHOOK` (`"WEBHOOK"`)
+
+Uses a database-triggered outbound HTTP webhook powered by PostgreSQL's `pg_net` extension.
+
+* **How it works:** Requires an HTTP endpoint exposed and reachable on your running container or host machine. When an event occurs, PostgreSQL uses `pg_net` to send an HTTP request directly to that endpoint, which then invokes and runs the corresponding event-driven queues.
+
+### `POLLING` (`"POLLING"`)
+
+Uses periodic polling against a database subscription table.
+
+* **How it works:** Does not depend on persistent TCP notification sockets or inbound HTTP endpoints. Event producers write new task rows into a designated subscription table, and the engine scans that table on a configured interval (for example, every `500ms`) to pick up new rows and trigger the target queues.
+
+## Choosing a Strategy
+
+* **`POSTGRES_NOTIFY`:** Best for low latency triggers when you have a direct long lived TCP connection to PostgreSQL.
+* **`WEBHOOK`:** Best when your database can reach an exposed HTTP endpoint via `pg_net` without holding persistent `LISTEN/NOTIFY` connections open.
+* **`POLLING`:** Best when neither persistent `LISTEN/NOTIFY` sockets nor reachable inbound HTTP webhooks fit your network or connection topology, accepting interval-based detection latency instead.

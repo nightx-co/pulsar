@@ -1,3 +1,8 @@
+/*
+    Runtime: Persistent only.
+    This module is intended exclusively for persistent execution contexts.
+*/
+
 import msgpack from '@msgpack/msgpack';
 import { PulsarEventBus } from '../../service/PulsarEventBus';
 import { BaseNetworkDriver } from "../abstract/BaseNetworkDriver";
@@ -96,6 +101,13 @@ export class WebSocketNetworkDriver extends BaseNetworkDriver {
     private handleWorkerRegistration(peer : Peer, data : { type : "REGISTER", data : { queue : string, api_key : string } }) {
         const { api_key, queue } = data.data;
 
+        if((api_key ?? '') !== config.get('apiKey')) {
+            this.logger.warn(`[Network] : Worker ${peer.id} rejected for queue '${queue}': invalid or missing API key.`);
+            this.sendError(peer, 401, "UNAUTHORIZED: Invalid or missing API key");
+            try { peer.close(4401, "unauthorized"); } catch {}
+            return;
+        }
+
         let peersSet = this.queuePeers.get(queue);
 
         if (!peersSet) {
@@ -115,17 +127,6 @@ export class WebSocketNetworkDriver extends BaseNetworkDriver {
             return;
         }
 
-        if((api_key ?? '') !== config.get('apiKey')) {
-            peer.send(msgpack.encode({
-                type : "SOMETHING_WRONG",
-                data : { peer_id : peer.id },
-                message : `UNAUTHORIZED Invalid API Key`,
-                err : null,
-                status : 401
-            }));
-            return;
-        }
-
         peer.send(msgpack.encode({ type : "STORAGE_BIND", data : { instance_id : config.get('instanceId') } }));
 
         PulsarEventBus.emit("network-socket:worker-queue-register", { id : peer.id, queue : queue });
@@ -135,6 +136,13 @@ export class WebSocketNetworkDriver extends BaseNetworkDriver {
         this.memory.lists.add(queue, peer.id);
 
         this.logger.log(`[Network] : Worker ${peer.id} registered to queue: ${queue}`);
+    }
+
+    private sendError(peer : Peer, status : number, message : string, err : any = null) {
+        peer.send(msgpack.encode({
+            type: "SOMETHING_WRONG",
+            data: { peer_id: peer.id, message, err, status },
+        }))
     }
 
     private handleWorkerMessage(data : any) {

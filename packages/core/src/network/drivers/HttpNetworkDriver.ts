@@ -1,3 +1,8 @@
+/*
+    Runtime: Persistent only.
+    This module is intended exclusively for persistent execution contexts.
+*/
+
 import msgpack from '@msgpack/msgpack';
 import { HttpFetchHandler } from '../helpers/httpFetchHandler';
 import { RuntimeEventBridge } from '../../subsys/RuntimeEventBridge';
@@ -6,6 +11,7 @@ import { createRuntimeCacheStorage } from "../../subsys/RuntimeCacheStorage";
 import { config } from "../../service/ConfigurationStore";
 
 import { PulsarRuntime } from "../../types/runtime.types";
+import { CircuitBreakerFSM } from '@package/src/fsm/domain/CircuitBreaker';
 import type { PulsarUnifiedStorage } from "../../storage/PulsarStorage";
 import type { NetworkConfig } from "../interfaces/network.types";
 import type { NetworkInterface } from "../NetworkInterface";
@@ -68,7 +74,7 @@ export class HttpNetworkDriver extends BaseNetworkDriver {
         const selfUrl = config.get('runtime') == PulsarRuntime.PERSISTENT ? this.store.kv.get('self_url') as string : config.get('engine.selfURL');
 
         try {
-            await fetch(`${consumer.url}/dispatch`, {
+            const response = await fetch(`${consumer.url}/dispatch`, {
                 method: "POST",
                 headers: {
                     'content-type': optimizePayload ? 'application/x-msgpack' : 'application/json',
@@ -84,9 +90,43 @@ export class HttpNetworkDriver extends BaseNetworkDriver {
                 },
                 body: rawPayload
             })
+
+            const status = response.status;
+
+            // ON 200/SUCCESS RESPONSE, IT SHOULD RESET THE CircuitBreakerFSM STATE, SO IT STAYS consecutive RATHER THAN cumulative 
+
+            if (!response.ok) {
+                switch (status) {
+                    case 400:
+                        this.logger.warn(`Bad request (${status}) dispatching jobs to ${consumer.url}`);
+                        break;
+                    
+                    case 429:
+                        this.logger.warn(`Rate limited (${status}) dispatching jobs to ${consumer.url}`);
+                        break;
+                    
+                    case 500:
+                        this.logger.warn(`Internal server error (${status}) dispatching jobs to ${consumer.url}`);
+                        break;
+
+                    default :
+                        this.logger.warn(`HTTP failure (${status}) dispatching jobs to ${consumer.url}`);
+                        break;
+                }
+        
+                throw new Error(`Dispatch failed with HTTP status ${status}`);
+            }
         }
         catch (error) {
             this.logger.error('Error dispatching jobs to http consumer,', error);
+
+            // VIEW THE CircuitBreaker.ts FOR MORE REFERENCES.
+            CircuitBreakerFSM.handleFailedDispatch(queue);
+        }
+        finally {
+            /*
+                DEREGISTER THE WORKER SLOT HERE, SO THE NEXT DISPATCH WONT GET STALE DUE TO SLOT EXHUSTION.
+            */
         }
     }
 

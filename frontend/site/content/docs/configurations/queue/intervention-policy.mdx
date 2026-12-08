@@ -1,0 +1,83 @@
+---
+title: Intervention Policy
+description: Define how and when the Pulsar engine evaluates external stop or cancellation signals on a running tick process.
+---
+
+`interventionPolicy` defines how and when the Pulsar engine evaluates external cancellation or stop signals sent to halt a running tick process.
+
+## Modes
+
+* **`tick`**: Evaluates the stop signal on every single atomic tick iteration for immediate intervention.
+* **`cycle`**: Evaluates the stop signal only after a batch cycle completes for deferred intervention.
+* **`inherit`**: Inherits the default policy from the global engine configuration.
+* **`disabled`**: Disables external stop signal evaluation for this queue so running ticks ignore stop signals.
+
+## Configuration
+
+```ts title="queue.config.ts"
+export const queue = createQueue({
+    queue: "order_processing",
+    // ...rest
+    interventionPolicy: "inherit",
+});
+
+```
+
+## Options
+
+* **`interventionPolicy`** (`"tick" | "cycle" | "inherit"`, default: `"inherit"`): Controls whether stop signals are checked at each atomic tick iteration, at batch cycle boundaries, or inherited globally.
+
+## Examples
+
+### Tick-Level Intervention (`"tick"`)
+
+When an external signal is sent to pause the tick process for `order_processing`, it stops right after the current atomic tick finishes. This provides the fastest, near real-time pause and resume behavior, but it checks for stop signals on every atomic tick, which increases check overhead as tick volume grows.
+
+```ts title="queue.ts"
+export const orderQueue = createQueue({
+    queue: "order_processing",
+    // ...rest
+    interventionPolicy: "tick",
+});
+
+```
+
+### Cycle-Level Intervention (`"cycle"`)
+
+When an external signal is sent to pause the tick process for `pdf_processing`, it does not pause right away like `"tick"` mode. Instead, it waits until the current batch cycle completes. For example, if `cycleLimit` is `10` and the stop signal arrives on the first tick, the queue does not stop until the remaining 9 ticks in the cycle finish.
+
+Actual stop timing depends on `cycleLimit` and runtime conditions such as:
+
+* Whether jobs remain in the queue
+* How late in the cycle the stop signal arrives (for example, on tick 9 of 10)
+* A lower `cycleLimit` value
+
+```ts title="deferred-stop.ts"
+export const pdfQueue = createQueue({
+    queue: "pdf_processing",
+    // ...rest
+    interventionPolicy: "cycle",
+});
+
+```
+
+### Engine-Level Intervention (`"inherit"`)
+
+When set to `"inherit"`, the `scrape_processing` queue does not define its own stop evaluation mode and instead uses the policy configured on the `Pulsar` engine instance.
+
+```ts title="engine-inherited.ts"
+export const scrapeQueue = createQueue({
+    queue: "scrape_processing",
+    // ...rest
+    interventionPolicy: "inherit",
+});
+
+new Pulsar({
+    // ...rest
+    engine: {
+        interventionPolicy: "cycle",
+    },
+    // ...rest
+});
+
+```

@@ -31,7 +31,7 @@ export const Queue3 = createQueue({
 The engine polls storage at scheduled intervals dictated by the queue's `profile` settings.
 
 - **Best For:** Steady, high-volume, or predictable background workloads requiring continuous batch processing.
-- **Behavior:** Consistently polls the queue according to configured timing intervals (`activePollMs`, `idlePollMs`).
+- **Behavior:** Consistently polls the queue according to configured timing intervals (`activeTickDelayMs`, `idleTickDelayMs`).
 - **Core Concept Reference:** Learn more about interval polling strategies in the [Interval-Driven Pooler Guide](/docs/core-concepts/interval-driven-pooler).
 
 ### 2. `Event Driven Pooler` (EDP)
@@ -49,7 +49,7 @@ The engine listens directly for storage events/notifications (such as Postgres `
 | Pooling Mode | Trigger Strategy | Idle Query Overhead | Pickup Latency | Ideal Use Case |
 | :--- | :--- | :--- | :--- | :--- |
 | interval-driven-pooler | Timed Interval Polling | Regular Low-Cost Polls | Predictable (Interval-bound) | Continuous / Batch Background Jobs |
-| event-driven-pooler | Storage Event Notifications | Zero Idle Polls | Near Instantaneous (< 10ms) | Real-time, Sporadic, or Interactive Tasks |
+| event-driven-pooler | External Event Notifications | Zero Idle Polls | Near Instantaneous (< 10ms) | Short Brust of works |
 
 <Callout type="info">
 For deep architectural breakdowns, performance comparisons, and setup considerations, refer to the dedicated **Core Concepts** guides for [Interval-Driven Pooling](/docs/core-concepts/interval-driven-pooler) and [Event-Driven Pooling](/docs/core-concepts/event-driven-pooler).

@@ -92,12 +92,4 @@ export class DependentWorker<T = any> extends BaseWorker<DependentWorkerOptions>
             throw new Error(`[DependentWorker] ${action} for queue "${queue}" failed with ${response.status} ${response.statusText}${detail ? `: ${detail}` : ""}`);
         }
     }
-
-    async pause() {
-        console.log(`Worker for queue "${this.queueName}" paused.`);
-    }
-
-    async resume() {
-        console.log(`Worker for queue "${this.queueName}" resumed.`);
-    }
 }

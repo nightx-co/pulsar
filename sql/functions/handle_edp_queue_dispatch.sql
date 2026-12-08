@@ -1,5 +1,3 @@
-DROP FUNCTION IF EXISTS pulsar.handle_edp_queue_dispatch();
-
 CREATE OR REPLACE FUNCTION pulsar.handle_edp_queue_dispatch() RETURNS trigger AS $$
 DECLARE
     v_queue_name text := COALESCE(TG_ARGV[0], 'q_1');
@@ -36,11 +34,11 @@ BEGIN
         RETURN NULL;
     END IF;
 
-    INSERT INTO pulsar.queue_locks (queue_name, locked_until)
-    VALUES (v_queue_name, clock_timestamp() + INTERVAL '30 seconds')
-    ON CONFLICT (queue_name) DO UPDATE 
-        SET locked_until = clock_timestamp() + INTERVAL '30 seconds',
-            fencing_token = nextval('pulsar.unlogged_queue_locks_fencing_token_seq')
+    INSERT INTO pulsar.queue_locks (queue_name, locked_until, fencing_token, last_valid_token)
+    VALUES (v_queue_name, clock_timestamp() + INTERVAL '30 seconds', 1, 0)
+    ON CONFLICT (queue_name) DO UPDATE
+        SET locked_until  = clock_timestamp() + INTERVAL '30 seconds',
+            fencing_token = pulsar.queue_locks.fencing_token + 1
         WHERE pulsar.queue_locks.locked_until <= clock_timestamp()
     RETURNING fencing_token INTO v_fencing_token;
 
