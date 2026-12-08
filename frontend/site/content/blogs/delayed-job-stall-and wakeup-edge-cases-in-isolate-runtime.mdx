@@ -1,0 +1,573 @@
+---
+title: "Delayed Job Stall and Wakeup Edge Cases in Isolate Runtime"
+description: "Architectural post-mortem and problem journal covering premature isolate shutdown stalls, lock contention on ready jobs, duplicate future self-invocations, and the wakeup lease resolution in Pulsar's V8 Isolate runtime."
+
+author: Hamim
+date: 2026-12-05
+tags:
+    - Potential Bug
+    - Serverless
+    - Edge Runtime
+    - Edge Case
+    - Pulsar
+
+---
+
+import { ImageZoom } from 'fumadocs-ui/components/image-zoom';
+import baseProblemImg from '../../public/blogs/base-problem.svg';
+import edgeCasesImg from '../../public/blogs/edge-case.svg';
+
+---
+
+# Delayed Job Stall and Wakeup Edge Cases in Isolate Runtime
+
+This problem journal documents an edge case discovered in Pulsar's V8 isolate runtime (`IsolateRuntime.ts`), which also applies conceptually to the serverless runtime. The issue occurs when delayed jobs are inserted into an event-driven queue while the active V8 isolate is nearing the end of its wall-clock execution window. Under specific timing thresholds, the runtime performs a valid graceful shutdown to avoid mid-execution termination, but leaves no scheduled wakeup mechanism in place—causing the engine to stall until an unrelated external event arrives.
+
+## Core Problem Context
+
+<ImageZoom alt="Logo" className="mx-0" src={baseProblemImg}/>
+
+The original symptom surfaced during testing when an isolate had roughly 35.23 seconds of remaining execution time and a queue contained a delayed job becoming visible in 29.86 seconds. The scheduler configured an in-process timer for 29.86 seconds and invoked `deferredTickEvaluator.evaluateUpcomingDelayedNext`. Because `35.23s - 29.86s` was less than the required self-invocation interval plus the 5-second minimum boot/work requirement, the evaluator cancelled the in-process timer and initiated a graceful shutdown to prevent the runtime from killing the worker mid-execution.
+
+While shutting down was the right decision, a critical gap occurred during `handleCycleCompletion`:
+
+1. The condition met was `delayedJobsTimer > isolateRemainingTime && delayedJobsTimer < scheduler.maxTickDelayedTimer` (for example, a 29.86s delay against a 60s `maxTickDelayedTimer` and a 35.23s isolate budget).
+
+2. Because the delay was shorter than `maxTickDelayedTimer`, the scheduler did not trigger `onFutureSchedule`; it relied on the in-process timer, which the evaluator had just cancelled.
+
+3. During cycle completion, the handler checked `if (metrics.delayedJobs > 0 && metrics.nextVisibleAt)` and logged that it was relying on the scheduler's future wakeup, then exited without scheduling a restart or self-invocation.
+
+4. Furthermore, `continuationScheduledForCurrentLock = true` was commented out in that branch, creating a mismatch between lock state and log output.
+
+5. Once the isolate disconnected Postgres and Redis and exited, nothing in the system remained responsible for waking the engine when the delayed job became runnable.
+
+The bug was difficult to reproduce because it depended on the age of the isolate at the exact moment jobs were inserted. In earlier tests with a 30-second delay and a 179-second budget, the isolate had enough time to sleep in-process, masking the stall completely. Reproducing it required aging an isolate or lowering the maximum isolate lifetime.
+
+## Edge Cases and Competing Failure Modes
+
+<ImageZoom alt="Logo" className="mx-0" src={edgeCasesImg}/>
+
+Simply forcing a restart or holding the lock for a future continuation introduces severe secondary edge cases.
+
+### Lock Contention and Latency for Newly Arriving Ready Jobs
+
+When delayed jobs exceed `maxTickDelayedTimer` (such as 50 jobs inserted with a 200-second delay against a 60-second threshold), `onFutureSchedule` triggers a self-invocation for 200 seconds in the future. In the old implementation, the queue lock (`lock:edp:${queue}`) was not released. If 50 ready jobs (0-second delay) arrived 20 seconds later, their webhook requests were rejected because the lock remained active. Those ready jobs sat idle for the remaining 180 seconds and were only dispatched together with the delayed jobs when the future trigger finally landed.
+
+### Lock State Collision on Future Wakeup Arrival
+
+Releasing the lock before waiting for a future wakeup solves ready-job latency, but creates a collision window. If 50 delayed jobs schedule a future trigger 30 seconds out and release the lock, a burst of new ready jobs can acquire the lock and finish in 2 seconds—or still be actively running at the 30-second mark when the future invocation lands. When the future invocation arrives and finds an active lock held by a concurrent execution, the lock check rejects it, raising the risk of dropping responsibility for the delayed jobs if the concurrent worker exits without re-evaluating them.
+
+### Isolate Expiration on Future Request Arrival
+
+When a delayed self-invocation eventually lands after the wait window, the isolate assigned to handle it may already be near the end of its own wall-clock budget or entering runtime termination.
+
+### Multiplication of In-Flight Future Invocations
+
+Without deduplication, every subsequent burst of ready jobs multiplies pending self-invocations:
+
+1. 50 jobs are inserted with a 200-second delay, scheduling a future self-invocation 201 seconds out.
+
+2. 20 seconds later, 50 ready jobs arrive, acquire the lock, and finish dispatching in 1 to 5 seconds.
+
+3. At cycle completion, the engine sees 0 ready jobs and 50 delayed jobs remaining (now ~175–180 seconds away), so it schedules another future self-invocation for ~175–180 seconds out.
+
+4. Every intermediate burst adds another redundant in-flight HTTP request targeting the same visibility timestamp. When they land simultaneously, duplicate triggers hit lock rejection or fencing token checks.
+
+## Evaluated Architectural Approaches
+
+### Approach 1: Continuous Self-Invocation Polling
+
+The simplest approach is to keep self-invoking the engine continuously at short intervals for both runtimes until the delayed timestamp arrives and the jobs become ready. While this eliminates future-scheduling edge cases, it is unviable for `event-driven-pooler` queues:
+
+* If jobs are delayed by an hour, the engine wastes resources self-invoking continuously for 60 minutes.
+
+* `pg_net` queues HTTP requests internally and hits a throughput ceiling under frequent self-invocation.
+
+* Edge runtime CPU budgets are cumulative per isolate, meaning rapid self-invocations accelerate isolate retirement and consume free-tier operation quotas.
+
+### Approach 2: Earliest-Target Wakeup Lease with Lock Release (Selected)
+
+The chosen solution releases the event-driven queue lock when only delayed jobs remain, schedules a single future wakeup aligned to the earliest `nextVisibleAt` timestamp, and tracks the pending wakeup in the storage layer so new ready jobs can execute immediately without duplicating in-flight triggers.
+
+## Investigation Findings and Codebase Notes
+
+During testing and log analysis, several underlying behaviors and inconsistencies were verified:
+
+* **SQL Metrics Semantics:** The Postgres metrics function calculates `MIN(visible_at)` for future jobs, returning the earliest next runnable timestamp rather than the oldest/latest job in the queue. During one test run, two batches labeled 100s and 200s produced the same wakeup target; inspecting the raw PGMQ rows confirmed the insertion path had actually written both with ~100s delays, and direct SQL inserts with explicit 100s and 200s delays confirmed the metrics query worked as intended.
+
+* **Fencing Tokens and Wall-Clock Warnings:** Simultaneous duplicate triggers were occasionally caught early by fencing token validation. Nearby isolate wall-clock duration warnings in logs were attributed to the edge runtime reaping idle workers rather than hard failures.
+
+* **Lock Owner Inconsistency:** Event-driven cleanup releases `lock:edp:${queue}` using `currentExecutionId` as the lock owner, whereas `handleRestart` releases locks using the isolate ID. Because a release call with a mismatched owner silently returns `false`, lock key prefixes and owner identifiers must remain consistent across paths.
+
+* **Runtime Parity:** Persistent runtimes buffer incoming events in memory via an event bridge when a lock is busy, whereas V8 isolate and serverless runtimes do not. Serverless runtimes lack mid-execution wall-clock isolate retirement and rely on a single function timeout, sharing the same stall pattern with a different budget calculation.
+
+## Implementation Comparison (`IsolateRuntime.ts`)
+
+### Original Implementation (Before Fix)
+
+In the original `scheduleTick` and `handleCycleCompletion`, `onFutureSchedule` blindly invoked `triggerSelfInvocation` without claiming a wakeup lease, and `handleCycleCompletion` skipped scheduling entirely whenever `metrics.delayedJobs > 0 && delayMs > 0`.
+
+```typescript
+export class IsolateRuntime extends PulsarRuntimeCore {
+    public readonly type = "V8_ISOLATE";
+
+    public override async scheduleTick(queueConfig: EngineQueuesConfig, tickRunner: () => Promise<void>) {
+        const { queue, concurrency, pooler } = queueConfig;
+        const ctx = this.runtimeContext;
+        const metrics = await this.queueService.getSingleQueueMetrics(queue);
+
+        if (!metrics || !metrics.queueName) {
+            this.logger.error(`[Pulsar]: Failed to fetch metrics for ${queue}. Halting queue.`);
+            this.logger.error(JSON.stringify(metrics));
+            PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+            return;
+        }
+
+        if (metrics?.total == 0) {
+            if (pooler == "event-driven-pooler") {
+                this.logger.log(`[Tick] : [${queue}] Tick Process Ended. Cycle Limit Reached`);
+                PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+                return;
+            }
+        }
+
+        const activeWorkers = await this.storage.repository.getActiveWorkersCount(queue);
+        const availableSlots = Math.max(0, concurrency - activeWorkers);
+
+        const wrappedTickRunner = async () => {
+            this.deferredTickEvaluator.stopRuntimeWatchdog();
+            await tickRunner();
+        };
+
+        this.scheduler.scheduleNext({
+            metrics: { queue, availableSlots, ...metrics },
+            onNext: wrappedTickRunner,
+            onUpcomingDelayedNext: (upcomingTimeMs: number) => { // [!code highlight]
+                this.logger.log(`[Scheduler]: Next tick scheduled in ${(upcomingTimeMs / 1000).toFixed(2)}s`); // [!code highlight]
+                return this.deferredTickEvaluator.evaluateUpcomingDelayedNext(upcomingTimeMs, queue); // [!code highlight]
+            }, // [!code highlight]
+            onFutureSchedule: async (nextVisibleAt) => { // [!code highlight]
+                const futureTriggerTime = new Date(nextVisibleAt); // [!code highlight]
+                const currentTime = new Date(); // [!code highlight]
+                const safeBufferSeconds = 1; // [!code highlight]
+                const inTheFutureSeconds = Math.floor((futureTriggerTime.getTime() - currentTime.getTime()) / 1000) + safeBufferSeconds; // [!code highlight]
+ // [!code highlight]
+                this.logger.log(`[Scheduler]: Scheduled tick execution request`, `${(inTheFutureSeconds).toFixed(2)}s`); // [!code highlight]
+                const continuationOwnerId = ctx.currentExecutionId; // [!code highlight]
+                const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey); // [!code highlight]
+ // [!code highlight]
+                await this.triggerSelfInvocation({ // [!code highlight]
+                    continuationOwnerId, // [!code highlight]
+                    isEdpLock, // [!code highlight]
+                    isIdpLock, // [!code highlight]
+                    pooler, // [!code highlight]
+                    queue, // [!code highlight]
+                    delaySec: inTheFutureSeconds, // [!code highlight]
+                    targetEdpQueue: targetEdpQueue // [!code highlight]
+                }); // [!code highlight]
+
+                PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 }); // [!code highlight]
+            }, // [!code highlight]
+        }); // [!code highlight]
+        return; // [!code highlight]
+    } // [!code highlight]
+
+    public override async handleCycleCompletion(ctx: IRuntimeExecutionContext) {
+        let idpInvoked = false;
+        let continuationScheduledForCurrentLock = false;
+        const continuationOwnerId = ctx.currentExecutionId;
+        const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
+
+        for (const { queue, pooler } of ctx.getActiveQueues()) {
+            try {
+                if (pooler == "interval-driven-pooler" && idpInvoked) continue;
+                if (isEdpLock && queue !== targetEdpQueue) continue;
+
+                const metrics = await this.queueService.getSingleQueueMetrics(queue);
+                
+                if (!metrics || !metrics.queueName) {
+                    this.logger.error(`[Pulsar]: Failed to fetch metrics for ${queue}. Halting queue.`);
+                    this.logger.error(JSON.stringify(metrics));
+                    ctx.endTick(queue);
+                    continue;
+                }
+
+                const cleanupEventDrivenPooler = async () => {
+                    const lockKey = `lock:edp:${queue}`;
+                    const released = await this.storage.repository.releaseQueueLock(lockKey, this.runtimeContext.currentExecutionId);
+                    if (released) await this.storage.repository.clearDispatchPending(lockKey);
+                }
+
+                if (metrics.total === 0) { // [!code highlight]
+                    this.logger.log(`[Engine]: Queue ${queue} is empty (total: 0) using ${pooler} pooler. Halting tick.`); // [!code highlight]
+                    if (pooler == "event-driven-pooler") { // [!code highlight]
+                        await cleanupEventDrivenPooler(); // [!code highlight]
+                        continue; // [!code highlight]
+                    } // [!code highlight]
+                } // [!code highlight]
+
+                const totalJobs = metrics.total; // [!code highlight]
+                    if (metrics.delayedJobs > 0 && metrics.nextVisibleAt) { // [!code highlight]
+                    const delayMs = metrics.nextVisibleAt - Date.now(); // [!code highlight]
+                     // [!code highlight]
+                    if (delayMs > 0) { // [!code highlight]
+                        this.logger.log(`[IsolateRuntime]: Delayed jobs exist for ${queue}. Relying on scheduler's future wakeup in ${Math.ceil(delayMs / 1000)}s.`); // [!code highlight]
+                        continuationScheduledForCurrentLock = true; // [!code highlight]
+                        continue; // [!code highlight]
+                    } // [!code highlight]
+                } // [!code highlight]
+
+                const shouldInvoke = await this.storage.repository.evaluateDeadRun(
+                    queue,
+                    pooler,
+                    totalJobs,
+                    continuationOwnerId,
+                    15000
+                )
+
+                if (!shouldInvoke) {
+                    this.logger.log(`[Engine]: Should not invoke for ${queue}. Skipping.`);
+                    continue;
+                }
+
+                const selfInvocationIntervalSec: number = config.get("engine.selfInvocationIntervalSec") ?? 1;
+                const isV8Isolate = config.get('runtime') == PulsarRuntime.V8_ISOLATE;
+                let delaySec = selfInvocationIntervalSec;
+
+                if (isV8Isolate && config.raw.isolate) {
+                    const isolate = config.raw.isolate;
+                    const remainingTimeSec = isolate.remainingTimeSec;
+                    const MIN_EXECUTION_TIME_SEC = this.minBootRequirementSec;
+                    const REQUIRED_BUDGET_SEC = selfInvocationIntervalSec + MIN_EXECUTION_TIME_SEC;
+
+                    if (remainingTimeSec < REQUIRED_BUDGET_SEC) {
+                        this.logger.log(
+                            `[EngineRuntime]: Isolate remaining time (${remainingTimeSec.toFixed(3)}s) is insufficient ` +
+                            `for self-invocation (${selfInvocationIntervalSec}s delay + ${MIN_EXECUTION_TIME_SEC}s min work). Triggering restart.`
+                        )
+
+                        await this.handleRestart(ctx);
+                        return true;
+                    }
+
+                    const maxAvailableDelay = Math.max(1, remainingTimeSec - MIN_EXECUTION_TIME_SEC);
+                        delaySec = Math.min(selfInvocationIntervalSec, maxAvailableDelay);
+                    }
+
+                    const stateUpdate = await this.triggerSelfInvocation({
+                        queue,
+                        pooler,
+                        delaySec,
+                        continuationOwnerId,
+                        isIdpLock,
+                        isEdpLock,
+                        targetEdpQueue
+                    })
+
+                    if (stateUpdate.idpInvoked) idpInvoked = true;
+                    if (stateUpdate.continuationScheduledForCurrentLock) {
+                    continuationScheduledForCurrentLock = true;
+                }
+            }
+            catch (error) {
+                this.logger.log(`[deadRun]: Error checking queue ${queue}:`, error);
+            }
+        }
+        return continuationScheduledForCurrentLock;
+    }
+}
+
+```
+
+### Fixed Implementation (Wakeup Lease and Lock Release)
+
+The updated implementation introduces `storage.repository.claimWakeup(queue, targetMs, ttlMs)` and passes `isWakeUp: true` on scheduled future self-invocations:
+
+1. **Deduplicated Wakeup Lease (`claimWakeup`):** Stores the target visibility timestamp (in milliseconds) for the queue. If an in-flight wakeup is already scheduled at or before `targetMs`, `claimWakeup` returns `false` and skips duplicate self-invocation. If newer jobs arrive with an earlier delay (for example, 10s instead of 200s), the lease updates to the earlier timestamp and schedules a wakeup for that sooner window. If `triggerSelfInvocation` fails, `clearWakeup(queue)` rolls back the lease.
+
+2. **Cycle Completion Catch-Up & Lock Release:** In `handleCycleCompletion`, when `metrics.readyJobs === 0 && metrics.delayedJobs > 0 && delayMs > 0`, the runtime checks `maxNextTickDelayMs`. If `delayMs > maxNextTickDelayMs`, `onFutureSchedule` has already handled the scheduling. Otherwise (meaning `deferredTickEvaluator` aborted an in-process sleep due to low isolate budget), the runtime calls `cleanupEventDrivenPooler()` to release the queue lock so incoming ready jobs are never blocked, claims the wakeup lease, and triggers a future self-invocation with `isWakeUp: true`.
+
+3. **Wakeup Request Validation:** When the future request lands, the engine inspects the `isWakeUp` header/flag to clear the pending wakeup state so subsequent cycles can schedule cleanly.
+
+```typescript
+export class IsolateRuntime extends PulsarRuntimeCore {
+    public readonly type = "V8_ISOLATE";
+
+    public override async scheduleTick(queueConfig: EngineQueuesConfig, tickRunner: () => Promise<void>) {
+        const { queue, concurrency, pooler } = queueConfig;
+        const ctx = this.runtimeContext;
+        const metrics = await this.queueService.getSingleQueueMetrics(queue);
+
+        if (!metrics || !metrics.queueName) {
+            this.logger.error(`[Pulsar]: Failed to fetch metrics for ${queue}. Halting queue.`);
+            this.logger.error(JSON.stringify(metrics));
+            PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+            return;
+        }
+
+        if (metrics?.total == 0) {
+            if (pooler == "event-driven-pooler") {
+                this.logger.log(`[Tick] : [${queue}] Tick Process Ended. Cycle Limit Reached`);
+                PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+                return;
+            }
+        }
+
+        const activeWorkers = await this.storage.repository.getActiveWorkersCount(queue);
+        const availableSlots = Math.max(0, concurrency - activeWorkers);
+
+        const wrappedTickRunner = async () => {
+            this.deferredTickEvaluator.stopRuntimeWatchdog();
+            await tickRunner();
+        }
+
+        this.scheduler.scheduleNext({
+            metrics: { queue, availableSlots, ...metrics },
+            onNext: wrappedTickRunner,
+            onUpcomingDelayedNext: (upcomingTimeMs: number) => {                                                // [!code highlight]
+                this.logger.log(`[Scheduler]: Next tick scheduled in ${(upcomingTimeMs / 1000).toFixed(2)}s`);  // [!code highlight]
+                return this.deferredTickEvaluator.evaluateUpcomingDelayedNext(upcomingTimeMs, queue);           // [!code highlight]
+            },                                                                                                  // [!code highlight]
+            onFutureSchedule: async (nextVisibleAt) => {                                                        // [!code highlight]
+                const targetMs = nextVisibleAt + 1000;                                                          // [!code highlight]
+                const waitMs = Math.max(0, targetMs - Date.now());                                              // [!code highlight]
+                const inTheFutureSeconds = Math.ceil(waitMs / 1000);                                            // [!code highlight]
+                                                                                                                // [!code highlight]
+                const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000);     // [!code highlight]
+                this.logger.log(`[Scheduler]: claimWakeup(${queue}) target=${targetMs} claimed=${claimed}`);    // [!code highlight]
+                                                                                                                // [!code highlight]
+                if (!claimed) {                                                                                 // [!code highlight]
+                    this.logger.log(`[Scheduler]: Wakeup already pending for ${queue} at or before target. Skipping.`); // [!code highlight]
+                }                                                                                               // [!code highlight]
+                else {                                                                                          // [!code highlight]
+                    this.logger.log(`[Scheduler]: Scheduled tick execution request`, `${inTheFutureSeconds.toFixed(2)}s`); // [!code highlight]
+                    const continuationOwnerId = ctx.currentExecutionId;                                         // [!code highlight]
+                    const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);            // [!code highlight]
+                                                                                                                // [!code highlight]
+                    try {                                                                                       // [!code highlight]
+                        await this.triggerSelfInvocation({                                                      // [!code highlight]
+                            continuationOwnerId,                                                                // [!code highlight]
+                            isEdpLock,                                                                          // [!code highlight]
+                            isIdpLock,                                                                          // [!code highlight]
+                            pooler,                                                                             // [!code highlight]
+                            queue,                                                                              // [!code highlight]
+                            delaySec: inTheFutureSeconds,                                                       // [!code highlight]
+                            targetEdpQueue: targetEdpQueue,                                                     // [!code highlight]
+                            isWakeUp: true                                                                      // [!code highlight]
+                        })                                                                                      // [!code highlight]
+                    }                                                                                           // [!code highlight]
+                    catch (err) {                                                                               // [!code highlight]
+                        await this.storage.repository.clearWakeup(queue);                                       // [!code highlight]
+                        throw err;                                                                              // [!code highlight]
+                    }                                                                                           // [!code highlight]
+                }                                                                                               // [!code highlight]
+                                                                                                                // [!code highlight]
+                PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });                              // [!code highlight]
+            },                                                                                                  // [!code highlight]
+        })                                                                                                      // [!code highlight]
+        return;                                                                                                 // [!code highlight]
+    }                                                                                                           // [!code highlight]
+
+    public override async handleCycleCompletion(ctx: IRuntimeExecutionContext) {
+        let idpInvoked = false;
+        let continuationScheduledForCurrentLock = false;
+        const continuationOwnerId = ctx.currentExecutionId;
+        const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
+
+        for (const { queue, pooler } of ctx.getActiveQueues()) {
+            try {
+                if (pooler == "interval-driven-pooler" && idpInvoked) continue;
+                if (isEdpLock && queue !== targetEdpQueue) continue;
+
+                const metrics = await this.queueService.getSingleQueueMetrics(queue);
+                if (!metrics || !metrics.queueName) {
+                    this.logger.error(`[Pulsar]: Failed to fetch metrics for ${queue}. Halting queue.`);
+                    this.logger.error(JSON.stringify(metrics));
+                    ctx.endTick(queue);
+                    continue;
+                }
+
+                const cleanupEventDrivenPooler = async () => { // [!code highlight]
+                    const lockKey = `lock:edp:${queue}`; // [!code highlight]
+                    const released = await this.storage.repository.releaseQueueLock(lockKey, this.runtimeContext.currentExecutionId); // [!code highlight]
+                    if (released) await this.storage.repository.clearDispatchPending(lockKey); // [!code highlight]
+                } // [!code highlight]
+
+                if (metrics.total === 0) { // [!code highlight]
+                    this.logger.log(`[Engine]: Queue ${queue} is empty (total: 0) using ${pooler} pooler. Halting tick.`); // [!code highlight]
+                    if (pooler == "event-driven-pooler") { // [!code highlight]
+                        await cleanupEventDrivenPooler(); // [!code highlight]
+                        continue; // [!code highlight]
+                    } // [!code highlight]
+                } // [!code highlight]
+
+                const totalJobs = metrics.total;
+                
+                if (metrics.readyJobs === 0 && metrics.delayedJobs > 0 && metrics.nextVisibleAt) { // [!code highlight]
+                    const delayMs = metrics.nextVisibleAt - Date.now(); // [!code highlight]
+                    // [!code highlight]
+                    if (delayMs > 0) { // [!code highlight]
+                        const { maxNextTickDelayMs } = this.scheduler.getProfile(queue); // [!code highlight]
+                        // [!code highlight]
+                        if (delayMs > maxNextTickDelayMs) { // [!code highlight]
+                            this.logger.log(`[IsolateRuntime]: Delayed jobs for ${queue} (${Math.ceil(delayMs / 1000)}s) already handed to future schedule.`); // [!code highlight]
+                            continue; // [!code highlight]
+                        } // [!code highlight]
+                        // [!code highlight]
+                        if (pooler == "event-driven-pooler") await cleanupEventDrivenPooler(); // [!code highlight]
+                        // [!code highlight]
+                        const targetMs = metrics.nextVisibleAt + 1000; // [!code highlight]
+                        const waitMs = targetMs - Date.now(); // [!code highlight]
+                        const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000); // [!code highlight]
+                         // [!code highlight]
+                        if (!claimed) { // [!code highlight]
+                            this.logger.log(`[IsolateRuntime]: Wakeup already pending for ${queue} at or before target. Skipping.`); // [!code highlight]
+                            continue; // [!code highlight]
+                        } // [!code highlight]
+                         // [!code highlight]
+                        const wakeupDelaySec = Math.ceil(waitMs / 1000);
+                        // [!code highlight]
+                        try { // [!code highlight]
+                            await this.triggerSelfInvocation({ // [!code highlight]
+                                queue, // [!code highlight]
+                                pooler, // [!code highlight]
+                                delaySec: wakeupDelaySec, // [!code highlight]
+                                continuationOwnerId, // [!code highlight]
+                                isIdpLock, // [!code highlight]
+                                isEdpLock, // [!code highlight]
+                                targetEdpQueue, // [!code highlight]
+                                isWakeUp: true // [!code highlight]
+                            }); // [!code highlight]
+                        } // [!code highlight]
+                        catch (err) { // [!code highlight]
+                            this.logger.error(`[IsolateRuntime]: Self invoke failed.`, JSON.stringify(err)); // [!code highlight]
+                            await this.storage.repository.clearWakeup(queue); // [!code highlight]
+                            throw err; // [!code highlight]
+                        } // [!code highlight]
+                         // [!code highlight]
+                        if (pooler == "interval-driven-pooler") idpInvoked = true; // [!code highlight]
+                        this.logger.log(`[IsolateRuntime]: Delayed jobs exist for ${queue}. Lock released, wakeup scheduled in ${wakeupDelaySec}s.`); // [!code highlight]
+                        continue; // [!code highlight]
+                    } // [!code highlight]
+                } // [!code highlight]
+                // [!code highlight]
+                const shouldInvoke = await this.storage.repository.evaluateDeadRun( // [!code highlight]
+                    queue, // [!code highlight]
+                    pooler, // [!code highlight]
+                    totalJobs, // [!code highlight]
+                    continuationOwnerId, // [!code highlight]
+                    15000 // [!code highlight]
+                ); // [!code highlight]
+                // [!code highlight]
+                if (!shouldInvoke) { // [!code highlight]
+                    this.logger.log(`[Engine]: Should not invoke for ${queue}. Skipping.`); // [!code highlight]
+                    continue; // [!code highlight]
+                } // [!code highlight]
+                // [!code highlight]
+                const selfInvocationIntervalSec: number = config.get("engine.selfInvocationIntervalSec") ?? 1;
+                const isV8Isolate = config.get('runtime') == PulsarRuntime.V8_ISOLATE;
+                let delaySec = selfInvocationIntervalSec;
+
+                if (isV8Isolate && config.raw.isolate) {
+                    const isolate = config.raw.isolate;
+                    const remainingTimeSec = isolate.remainingTimeSec;
+                    const MIN_EXECUTION_TIME_SEC = this.minBootRequirementSec;
+                    const REQUIRED_BUDGET_SEC = selfInvocationIntervalSec + MIN_EXECUTION_TIME_SEC;
+
+                    if (remainingTimeSec < REQUIRED_BUDGET_SEC) {
+                        this.logger.log(
+                        `[EngineRuntime]: Isolate remaining time (${remainingTimeSec.toFixed(3)}s) is insufficient ` +
+                        `for self-invocation (${selfInvocationIntervalSec}s delay + ${MIN_EXECUTION_TIME_SEC}s min work). Triggering restart.`
+                        );
+                        await this.handleRestart(ctx);
+                        return true;
+                    }
+
+                    const maxAvailableDelay = Math.max(1, remainingTimeSec - MIN_EXECUTION_TIME_SEC);
+                    delaySec = Math.min(selfInvocationIntervalSec, maxAvailableDelay);
+                }
+
+                const stateUpdate = await this.triggerSelfInvocation({
+                    queue,
+                    pooler,
+                    delaySec,
+                    continuationOwnerId,
+                    isIdpLock,
+                    isEdpLock,
+                    targetEdpQueue
+                });
+
+                if (stateUpdate.idpInvoked) idpInvoked = true;
+                if (stateUpdate.continuationScheduledForCurrentLock) {
+                    continuationScheduledForCurrentLock = true;
+                }
+            }
+            catch (error) {
+                this.logger.log(`[deadRun]: Error checking queue ${queue}:`, error);
+            }
+        }
+        return continuationScheduledForCurrentLock;
+    }
+}
+
+```
+## References
+
+- [GitHub issue / pull request #9](https://github.com/nightx-co/pulsar/pull/9)
+- [Isolate problem tracing comment](https://github.com/nightx-co/pulsar/pull/9#discussion_r4812267094)
+
+## Originating Logs
+
+The following logs are where the issue originated:
+
+```typescript
+[Info] engine get called
+edge-runtime  |
+edge-runtime  | [Info] Log Provider Set to : [PulsarLoggerIntegrations]
+edge-runtime  |
+edge-runtime  | [Info] [EngineRuntime] : isolate registred with id : [7fb8290d-d4f3-46b5-9235-ec649a106c52]
+edge-runtime  |
+edge-runtime  | [Info] [Clock] : Synced execution timeout (30.23s) with isolate [7fb8290d-d4f3-46b5-9235-ec649a106c52]
+edge-runtime  |
+edge-runtime  | [Info] [EngineRuntime] : Initialized V8 Isolate Runtime.
+edge-runtime  |
+edge-runtime  | [Info] [V8_ISOLATE_STATS]
+edge-runtime  |   isolateUptimeSec: 144.77
+edge-runtime  |   isolateMaxTime: 180
+edge-runtime  |   isolateRemainingTimeSec: 35.23
+edge-runtime  |
+edge-runtime  | [Info] [Pulsar] : Event-driven trigger for (q_2)
+edge-runtime  |
+edge-runtime  | [Info] [Configuration] status : [VALID].
+edge-runtime  | 
+edge-runtime  | [Error] [Tick] : [q_2] - Empty Tick Executred)
+edge-runtime  | 
+edge-runtime  | [Info] [Scheduler] : Next tick scheduled in 29.86s // [!code highlight]
+edge-runtime  |
+edge-runtime  | [Info] [Isolate Runtime] Sleep duration of 29857ms exceeds safe isolate budget. Canceling timer sleep and initiating shutdown. // [!code highlight]
+edge-runtime  |
+edge-runtime  | [Info] [Tick] : Ending [q_2] All Ticks due to time limit.
+edge-runtime  |
+edge-runtime  | [Info] Engine Shutdown ⚠️. // [!code highlight]
+edge-runtime  |
+edge-runtime  | [Info] [Isolate Runtime] : Delayed jobs exist for q_2. Relying on scheduler's future wakeup in 30s. // [!code highlight]
+edge-runtime  |
+edge-runtime  | [Info] [PostgresDriver] : Pool disconnected.
+edge-runtime  |
+edge-runtime  | [Info] [RedisDriver] : TCP Disconnected.
+edge-runtime  |
+edge-runtime  | [Info] [IsolateRuntime] : Runtime Level Time Exceeded. Ending All Active Ticks.
+edge-runtime  | 
+edge-runtime  | [Info] [IsolateRuntime] : Runtime Level Time Exceeded. Ending All Active Ticks.
+edge-runtime  | 
+edge-runtime  | [Info] [IsolateRuntime] : Runtime Level Time Exceeded. Ending All Active Ticks.
+edge-runtime  | 
+edge-runtime  | [Info] [IsolateRuntime] : Runtime Level Time Exceeded. Ending All Active Ticks.
+edge-runtime  | 
+edge-runtime  | [Info] [IsolateRuntime] : Runtime Level Time Exceeded. Ending All Active Ticks.
+edge-runtime  | 
+edge-runtime  | wall clock duration warning: isolate: f241624c-aad1-4547-92e7-3633521ef7fd
+edge-runtime  | early termination has been triggered: isolate: f241624c-aad1-4547-92e7-3633521ef7fd
+edge-runtime  | wall clock duration warning: isolate: 403031bb-9966-4441-bdfe-63118a7b6c7e
+edge-runtime  | early termination has been triggered: isolate: 403031bb-9966-4441-bdfe-63118a7b6c7e
+```
