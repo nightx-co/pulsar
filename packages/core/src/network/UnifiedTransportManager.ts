@@ -84,22 +84,23 @@ export class UnifiedTransportManager {
         if (!targetInterface) {
             throw new Error(`[DispatchToNetwork] : Unsupported consumer type "${consumerType}" for queue: "${queue}"`);
         }
-        
-        /*
-            Issue PR(#7) : Callback consumers pass validation but always fail during dispatch because this path has no callback transport.
-            Implement callback dispatch or reject callback queues during validation.
-        */
-
-        // Fix : Added Callback Implementation.
 
         if(targetInterface === "CALLBACK") {
             if(targetQueue.consumer.type == "callback") {
+                const workerId = payload?.worker_id;
+
+                const autoFree = async () => {
+                    if (!workerId) return;
+                    await this.storage.repository.deregisterWorker(workerId, queue);
+                }
+
                 return await targetQueue.consumer.handler({
                     payload : payload?.batch ?? [],
                     queue,
                     attempts : 1,
                     timestamp : new Date().getTime(),
-                    workerId : payload?.worker_id
+                    workerId : payload?.worker_id,
+                    autoFree
                 });
             }
             return;

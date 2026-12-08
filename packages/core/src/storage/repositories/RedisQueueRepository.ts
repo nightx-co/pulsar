@@ -12,6 +12,8 @@ import REFUND_GLOBAL_BUDGET_LUA from "../../scripts/lua/refundGlobalJobBudget.lu
 import COUNT_ACTIVE_WORKERS_LUA from "../../scripts/lua/countActiveWorkers.lua";
 import STOP_LUA from "../../scripts/lua/stop.lua";
 import RESET_WORKERS_LUA from '../../scripts/lua/resetWorkers.lua';
+import CLAIM_WAKEUP_LUA from '../../scripts/lua/claimWakeUp.lua';
+import CLEAR_WAKEUP_LUA from '../../scripts/lua/clearWakeUp.lua';
 
 import { BaseQueueRepository } from "./QueueRepository.ts";
 import { WORKER_TTL_MS } from "../../static/static.ts";
@@ -158,6 +160,20 @@ export class RedisQueueRepository extends BaseQueueRepository {
     override async clearDispatchPending(lockKey : string) : Promise<void> {
         const dispatchKey = `${this.prefix}:${lockKey}:pending`;
         await this.redis.del(dispatchKey);
+    }
+
+    override async claimWakeup(queue : string, targetMs : number, ttlMs : number) : Promise<boolean> {
+        const result = await this.evalScript<number>(
+            CLAIM_WAKEUP_LUA,
+            [`${this.prefix}:wakeup:${queue}`],
+            [targetMs, ttlMs, Date.now()]
+        )
+        
+        return result === 1;
+    }
+    
+    override async clearWakeup(queue : string) : Promise<void> {
+        await this.evalScript<number>(CLEAR_WAKEUP_LUA, [`${this.prefix}:wakeup:${queue}`], []);
     }
 
     override async evaluateDeadRun(

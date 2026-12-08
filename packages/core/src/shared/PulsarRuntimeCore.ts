@@ -34,6 +34,7 @@ interface ExecuteSelfInvocation {
     isIdpLock : boolean;
     isEdpLock : boolean;
     targetEdpQueue : string | null;
+    isWakeUp? : boolean;
 }
 
 export abstract class PulsarRuntimeCore implements IPulsarRuntime {
@@ -120,7 +121,7 @@ export abstract class PulsarRuntimeCore implements IPulsarRuntime {
     }
 
     protected async triggerSelfInvocation(args : ExecuteSelfInvocation) : Promise<ISelfInvocationState> {
-        const { queue, pooler, delaySec, continuationOwnerId, isIdpLock, isEdpLock, targetEdpQueue } = args;
+        const { queue, pooler, delaySec, continuationOwnerId, isIdpLock, isEdpLock, targetEdpQueue, isWakeUp } = args;
 
         const url = config.get('engine.selfURL');
 
@@ -151,7 +152,8 @@ export abstract class PulsarRuntimeCore implements IPulsarRuntime {
             'x-execution-owner': 'engine',
             'x-restart': 'false',
             'x-pooler': pooler,
-            'x-target-queue': queue
+            'x-target-queue': queue,
+            'x-wake-up': JSON.stringify(isWakeUp ?? false),
         }
 
         if(selfInvocationMethod == "auto_using_pgnet") {

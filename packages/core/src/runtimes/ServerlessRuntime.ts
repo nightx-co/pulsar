@@ -94,6 +94,7 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
                 this.logger.log(`[Scheduler] : Next tick scheduled in ${(upcomingTimeMs / 1000).toFixed(2)}s`);
                 return this.deferredTickEvaluator.evaluateUpcomingDelayedNext(upcomingTimeMs, queue)
             },
+            /*
             onFutureSchedule : async (nextVisibleAt) => {
                 const futureTriggerTime = new Date(nextVisibleAt);
                 const currentTime = new Date();
@@ -102,13 +103,6 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
                 const inTheFutureSeconds = Math.floor((futureTriggerTime.getTime() - currentTime.getTime()) / 1000) + safeBufferSeconds;
 
                 this.logger.log(`[Scheduler] : Scheduled tick execution request`, `${(inTheFutureSeconds).toFixed(2)}s`);
-
-                /*
-                    Issue PR(#7) : Long delayed jobs stall for interval-driven queues because the future-schedule callback self-invokes only for EDP.
-                    Schedule a continuation for IDP as well in both serverless runtime implementations.
-                */
-
-                // FIX : Removed `if condition` to preavent explicit pooler execution such as Event Driven Pooler.
 
                 const continuationOwnerId = ctx.currentExecutionId;
                 const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
@@ -125,6 +119,46 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
 
                 PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
             },
+            */
+            onFutureSchedule : async (nextVisibleAt) => {
+                const targetMs = nextVisibleAt + 1000;
+                const waitMs = Math.max(0, targetMs - Date.now());
+                const inTheFutureSeconds = Math.ceil(waitMs / 1000);
+
+                const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000);
+                
+                this.logger.log(`[Scheduler] : claimWakeup(${queue}) target=${targetMs} claimed=${claimed}`);
+            
+                if (!claimed) {
+                    this.logger.log(`[Scheduler] : Wakeup already pending for ${queue} at or before target. Skipping.`);
+                }
+
+                else {
+                    this.logger.log(`[Scheduler] : Scheduled tick execution request`, `${inTheFutureSeconds.toFixed(2)}s`);
+            
+                    const continuationOwnerId = ctx.currentExecutionId;
+                    const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
+            
+                    try {
+                        await this.triggerSelfInvocation({
+                            continuationOwnerId,
+                            isEdpLock,
+                            isIdpLock,
+                            pooler,
+                            queue,
+                            delaySec : inTheFutureSeconds,
+                            targetEdpQueue : targetEdpQueue,
+                            isWakeUp : true
+                        })
+                    }
+                    catch (err) {
+                        await this.storage.repository.clearWakeup(queue);
+                        throw err;
+                    }
+                }
+
+                PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+            }
         })
     }
 
@@ -149,25 +183,68 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
                     continue;
                 }
 
+                const cleanupEventDrivenPooler = async () => {
+                    const lockKey = `lock:edp:${queue}`;
+                    const released = await this.storage.repository.releaseQueueLock(lockKey, this.runtimeContext.currentExecutionId);
+                    if(released) await this.storage.repository.clearDispatchPending(lockKey);
+                }
+
                 const totalJobs = metrics.total;
 
                 if (totalJobs === 0) {
                     this.logger.log(`[Engine] : Queue ${queue} is empty (total: 0) using ${pooler} pooler. Halting tick.`)
 
                     if(pooler == "event-driven-pooler") {
-                        const lockKey = `lock:edp:${queue}`;
-
-                        await this.storage.repository.releaseQueueLock(lockKey, this.runtimeContext.currentExecutionId);
-                        await this.storage.repository.clearDispatchPending(lockKey);
+                        await cleanupEventDrivenPooler();
                         continue;
                     }
                 }
 
-                if (metrics.delayedJobs > 0 && metrics.nextVisibleAt) {
+                if (metrics.readyJobs === 0 && metrics.delayedJobs > 0 && metrics.nextVisibleAt) {
                     const delayMs = metrics.nextVisibleAt - Date.now();
+                    
                     if (delayMs > 0) {
-                        this.logger.log(`[Serverless Runtime] : Delayed jobs exist for ${queue}. Relying on scheduler's future wakeup in ${Math.ceil(delayMs / 1000)}s.`);
-                        continuationScheduledForCurrentLock = true;
+                        const { maxNextTickDelayMs } = this.scheduler.getProfile(queue);
+
+                        if (delayMs > maxNextTickDelayMs) {
+                            this.logger.log(`[Isolate Runtime] : Delayed jobs for ${queue} (${Math.ceil(delayMs / 1000)}s) already handed to future schedule.`);
+                            continue;
+                        }
+
+                        if (pooler == "event-driven-pooler") await cleanupEventDrivenPooler();
+
+                        const targetMs = metrics.nextVisibleAt + 1000;
+                        const waitMs = targetMs - Date.now();
+                        const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000);
+
+                        if (!claimed) {
+                            this.logger.log(`[Isolate Runtime] : Wakeup already pending for ${queue} at or before target. Skipping.`);
+                            continue;
+                        }
+
+                        const wakeupDelaySec = Math.ceil(waitMs / 1000);
+
+                        try {
+                            await this.triggerSelfInvocation({
+                                queue,
+                                pooler,
+                                delaySec : wakeupDelaySec,
+                                continuationOwnerId,
+                                isIdpLock,
+                                isEdpLock,
+                                targetEdpQueue,
+                                isWakeUp : true
+                            })
+                        }
+                        catch (err) {
+                            this.logger.error(`[Isolate Runtime] : Self invoke failed.`, JSON.stringify(err));
+                            await this.storage.repository.clearWakeup(queue);
+                            throw err;
+                        }
+
+                        if (pooler == "interval-driven-pooler") idpInvoked = true;
+
+                        this.logger.log(`[Isolate Runtime] : Delayed jobs exist for ${queue}. Lock released, wakeup scheduled in ${wakeupDelaySec}s.`);
                         continue;
                     }
                 }

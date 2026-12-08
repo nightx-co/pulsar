@@ -209,6 +209,32 @@ export class PostgresQueueRepository extends BaseQueueRepository {
         return rows.length === 1;
     }
 
+    override async claimWakeup(queue : string, targetMs : number, ttlMs : number) : Promise<boolean> {
+        const now = Date.now();
+        const expiresAt = now + ttlMs;
+    
+        const rows = await this.sql`
+            INSERT INTO pulsar.queue_cache (key, field, value, expires_at)
+            VALUES (${`${this.prefix}:wakeup:${queue}`}, '', ${String(targetMs)}, ${expiresAt})
+            ON CONFLICT (key, field) DO UPDATE
+            SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
+            WHERE pulsar.queue_cache.expires_at <= ${now}
+               OR pulsar.queue_cache.value::bigint <= ${now}
+               OR pulsar.queue_cache.value::bigint > EXCLUDED.value::bigint
+            RETURNING 1
+        `;
+    
+        return rows.length > 0;
+    }
+    
+    override async clearWakeup(queue : string) : Promise<void> {
+        await this.sql`
+            DELETE FROM pulsar.queue_cache
+            WHERE key = ${`${this.prefix}:wakeup:${queue}`}
+            AND field = ''
+        `;
+    }
+
     override async evaluateDeadRun(
         queueName : string,
         poolerType : "interval-driven-pooler" | "event-driven-pooler",

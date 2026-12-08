@@ -21,6 +21,8 @@ export type JobContext<T = any> = {
     ***/
     attempts : number;
     timestamp : number;
+
+    autoFree() : Promise<void>;
 }
 
 export type EngineConsumerConfig =
