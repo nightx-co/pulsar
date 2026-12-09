@@ -8,7 +8,7 @@ export const Queue1 = createQueue({
     maxJobsPerTick : 1000,
     n: 10,
     sleep: 10,
-    profile: { activePollMs : 1000, backoffPollMs : 1000, maxTimerMs : 500, idlePollMs : 100 },  // REALTIME | STANDARD | RELAXED | ULTRA_EFFICIENT | BALANCED |  CUSTOM
+    profile: { activeTickDelayMs : 1000, saturatedTickDelayMs : 1000, maxNextTickDelayMs : 500, idleTickDelayMs : 100 },  // REALTIME | STANDARD | RELAXED | ULTRA_EFFICIENT | BALANCED |  CUSTOM
     pooler : "interval-driven-pooler", // interval-driven-pooler(IDP) | event-driven-pooler(EDP)
     consumer : {
         type : "http",

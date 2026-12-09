@@ -214,11 +214,11 @@ export class PostgresQueueRepository extends BaseQueueRepository {
     
         const rows = await this.sql`
             INSERT INTO pulsar.queue_cache (key, field, value, expires_at)
-            VALUES (${`${this.prefix}:wakeup:${queue}`}, '', ${String(targetMs)}, now_ms() + ${safeTtlMs}::bigint)
+            VALUES (${`${this.prefix}:wakeup:${queue}`}, '', ${String(targetMs)}, pulsar.now_ms() + ${safeTtlMs}::bigint)
             ON CONFLICT (key, field) DO UPDATE
             SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
-            WHERE pulsar.queue_cache.expires_at <= now_ms()
-               OR pulsar.queue_cache.value::bigint <= now_ms()
+            WHERE pulsar.queue_cache.expires_at <= pulsar.now_ms()
+               OR pulsar.queue_cache.value::bigint <= pulsar.now_ms()
                OR pulsar.queue_cache.value::bigint > EXCLUDED.value::bigint
             RETURNING 1
         `;

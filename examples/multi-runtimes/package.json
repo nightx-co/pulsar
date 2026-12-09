@@ -11,16 +11,12 @@
         "lambda:pulsar": "cd lambda/pulsar && serverless offline start",
         "bun:client": "cd bun/client && bun run index.ts",
         "bun:pulsar": "cd bun/pulsar && bun run index.ts",
-        "patch:core": "cd packages/core && npm version patch",
-        "release:core": "cd packages/core && npm publish $(ls -t builds/*.tgz | head -n 1) --access public",
-        "dev:client": "bun --filter @nightx.co/pulsar-client dev",
-        "build:client": "bun --filter @nightx.co/pulsar-client build",
-        "patch:client": "cd packages/client && npm version patch",
-        "release:client": "cd packages/client && npm publish $(ls -t builds/*.tgz | head -n 1) --access public"
+        "node:client": "cd nodejs/client && npm run dev",
+        "node:pulsar": "cd nodejs/pulsar && npm run dev"
     },
     "dependencies": {
-        "@nightx.co/pulsar": "^1.0.22",
-        "@nightx.co/pulsar-client": "^1.0.13",
+        "@nightx.co/pulsar": "^1.0.25",
+        "@nightx.co/pulsar-client": "^1.0.15",
         "dotenv": "^18.0.9",
         "drizzle-kit": "^0.31.11"
     }

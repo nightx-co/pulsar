@@ -1,5 +1,4 @@
-import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "npm:@nightx.co/pulsar-client/storage";
-import { HttpWorker } from "npm:@nightx.co/pulsar-client/class";
+import { PostgresDriver, RedisDriver, PulsarUnifiedStorage, HttpWorker } from "@nightx.co/pulsar-client";
 
 const cacheStorage = new RedisDriver({
     protocol : "tcp",
@@ -14,25 +13,29 @@ const postgresDriver = new PostgresDriver({
 const unifiedStorage = new PulsarUnifiedStorage({
     cache : cacheStorage,
     db : postgresDriver,
-    strategy : "REDIS_CACHE",
+    strategy : "AUTO",
 })
 
-const queue = "q_5";
-const API_KEY = "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx";
+const queue = "q_1";
+const API_KEY = "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx"; // Non-confidential
 
 const httpWorker = new HttpWorker(queue, {
     apiKey : API_KEY,
     storage : unifiedStorage,
     concurrency : 1,
+    logger : {
+        log : () => {},
+        warn : () => {},
+        error : () => {},
+        debug : () => {},
+    }
 });
 
 Deno.serve(async (req : Request) => {
-    const selfUrl = req.headers.get('x-pulsar-callback-url');
-    console.log(`x-pulsar-callback-url : ${selfUrl}`);
-
     const response = await httpWorker.handle(req,
         async (job) => {
-            await job.ack(true);
+            // do something with the job ......
+            job.ack(true);
         }
     )
 
