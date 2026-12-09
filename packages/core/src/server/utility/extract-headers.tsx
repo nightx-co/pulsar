@@ -11,6 +11,7 @@ export type ResponseHeaders = {
     fencingToken?: string;
     workerId? : string;
     apiKey? : string;
+    isWakeUp? : boolean;
 }
 
 export const extractHeaders = (rawHeaders : Record<string, string>) : ResponseHeaders => {
@@ -25,5 +26,6 @@ export const extractHeaders = (rawHeaders : Record<string, string>) : ResponseHe
         fencingToken: rawHeaders["x-fencing-token"] ?? undefined,
         workerId: rawHeaders["x-worker-id"] ?? undefined,
         apiKey: rawHeaders["x-api-key"] ?? undefined,
+        isWakeUp: rawHeaders["x-wake-up"] === "true"
     }
 }

@@ -14,6 +14,9 @@ export abstract class BaseQueueRepository {
     public abstract acquireQueueLock(lockKey : string, ownerId : string, ttlMs : number) : Promise<boolean>;
     public abstract releaseQueueLock(lockKey : string, ownerId : string) : Promise<boolean>;
 
+    public abstract claimWakeup(queue : string, targetMs : number, ttlMs : number) : Promise<boolean>;
+    public abstract clearWakeup(queue : string) : Promise<void>;
+
     public abstract evaluateDeadRun(
         queueName : string,
         poolerType : "interval-driven-pooler" | "event-driven-pooler",

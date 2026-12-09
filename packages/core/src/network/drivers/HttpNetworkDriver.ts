@@ -1,8 +1,3 @@
-/*
-    Runtime: Persistent only.
-    This module is intended exclusively for persistent execution contexts.
-*/
-
 import msgpack from '@msgpack/msgpack';
 import { HttpFetchHandler } from '../helpers/httpFetchHandler';
 import { RuntimeEventBridge } from '../../subsys/RuntimeEventBridge';

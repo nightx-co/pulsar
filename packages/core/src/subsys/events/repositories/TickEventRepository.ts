@@ -51,10 +51,6 @@ export class TickEventRepository {
             tickController.resetQueueState(queue);
 
             if (queueConfig.pooler === "event-driven-pooler") {
-                
-                const metrics = await this.ctx.queueService.getSingleQueueMetrics(queue);
-                if(!metrics) return;
-
                 await cleanupEventDrivenPooler();
                 return;
             }

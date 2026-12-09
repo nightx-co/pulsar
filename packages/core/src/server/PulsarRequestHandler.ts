@@ -93,6 +93,7 @@ class PulsarRequestHandlerBuilder {
             poolerMode,
             targetQueue,
             fencingToken,
+            isWakeUp
         } = headers;
 
         const isEventDriven = poolerMode === "event-driven-pooler";
@@ -170,6 +171,12 @@ class PulsarRequestHandlerBuilder {
                 if(blockResponse) {
                     await this.opts.unifiedStorage.disconnect();
                     return blockResponse;
+                }
+                
+                console.log(`[Handler] isWakeUp=${isWakeUp} targetQueue=${targetQueue}`);
+
+                if(isWakeUp && targetQueue) {
+                    await this.opts.unifiedStorage.repository.clearWakeup(targetQueue);
                 }
 
                 if (isEventDriven && targetQueue) {
