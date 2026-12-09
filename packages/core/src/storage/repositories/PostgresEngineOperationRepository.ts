@@ -256,7 +256,7 @@ export class PostgresEngineOperationRepository implements IPulsarPostgresEngineO
     
         try {
             await listener.unlisten();
-            this.listeners.delete(channel);
+            if (this.listeners.get(channel) === listener) this.listeners.delete(channel);
         }
         catch (err) {
             this.logger.error(`[TcpListenTransport] : Failed to unsubscribe from channel "${channel}":`, err)

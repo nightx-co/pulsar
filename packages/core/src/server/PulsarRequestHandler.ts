@@ -110,12 +110,6 @@ class PulsarRequestHandlerBuilder {
         await this.opts.unifiedStorage.connect();
         this.opts.unifiedStorage.bindInstanceId(this.opts.instanceId);
 
-        console.log(`[Handler] isWakeUp=${isWakeUp} targetQueue=${targetQueue}`);
-
-        if(isWakeUp && targetQueue) {
-            await this.opts.unifiedStorage.repository.clearWakeup(targetQueue);
-        }
-
         const invalidFencingResponse = await checkFencingTokenValidity({
             executionOwner,
             isEventDriven,
@@ -177,6 +171,12 @@ class PulsarRequestHandlerBuilder {
                 if(blockResponse) {
                     await this.opts.unifiedStorage.disconnect();
                     return blockResponse;
+                }
+                
+                console.log(`[Handler] isWakeUp=${isWakeUp} targetQueue=${targetQueue}`);
+
+                if(isWakeUp && targetQueue) {
+                    await this.opts.unifiedStorage.repository.clearWakeup(targetQueue);
                 }
 
                 if (isEventDriven && targetQueue) {

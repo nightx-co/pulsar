@@ -100,6 +100,13 @@ export class IsolateRuntime extends PulsarRuntimeCore {
                 return this.deferredTickEvaluator.evaluateUpcomingDelayedNext(upcomingTimeMs, queue)
             },
             onFutureSchedule : async (nextVisibleAt) => {
+                /*
+                    `inTheFutureSeconds` DOES NOT CALCULATE REMAINING ISOLATE TIME FOR THE FUTURE CALL. THIS COULD INTRODUCE AN EDGE CASE WHERE THE
+                    CURRENT ISOLATE HAS 40 SECONDS REMAINING AND `inTheFutureSeconds` IS 39 SECONDS. WHEN THE FUTURE REQUEST ARRIVES, IF IT HAPPENS
+                    TO LAND ON THE SAME ISOLATE, IT MAY FAIL AND THE ENGINE COULD STALL UNTIL THE NEXT RESTART OR EVENT. WHILE THE LIKELIHOOD IN A
+                    PRODUCTION EDGE ENVIRONMENT IS QUITE LOW, EDGE CASES LIKE THIS WILL BE TREATED WITH GREATER PRIORITY IN THE FUTURE.
+                */
+
                 const targetMs = nextVisibleAt + 1000;
                 const waitMs = Math.max(0, targetMs - Date.now());
                 const inTheFutureSeconds = Math.ceil(waitMs / 1000);
@@ -187,11 +194,6 @@ export class IsolateRuntime extends PulsarRuntimeCore {
                     if (delayMs > 0) {
                         const { maxNextTickDelayMs } = this.scheduler.getProfile(queue);
 
-                        if (delayMs > maxNextTickDelayMs) {
-                            this.logger.log(`[Isolate Runtime] : Delayed jobs for ${queue} (${Math.ceil(delayMs / 1000)}s) already handed to future schedule.`);
-                            continue;
-                        }
-
                         if (pooler == "event-driven-pooler") await cleanupEventDrivenPooler();
 
                         const targetMs = metrics.nextVisibleAt + 1000;
@@ -201,6 +203,10 @@ export class IsolateRuntime extends PulsarRuntimeCore {
                         if (!claimed) {
                             this.logger.log(`[Isolate Runtime] : Wakeup already pending for ${queue} at or before target. Skipping.`);
                             continue;
+                        }
+                        
+                        if (delayMs > maxNextTickDelayMs) {
+                            this.logger.log(`[Isolate Runtime] : Delayed jobs for ${queue} (${Math.ceil(delayMs / 1000)}s) already handed to future schedule.`);
                         }
 
                         const wakeupDelaySec = Math.ceil(waitMs / 1000);

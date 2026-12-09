@@ -94,32 +94,6 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
                 this.logger.log(`[Scheduler] : Next tick scheduled in ${(upcomingTimeMs / 1000).toFixed(2)}s`);
                 return this.deferredTickEvaluator.evaluateUpcomingDelayedNext(upcomingTimeMs, queue)
             },
-            /*
-            onFutureSchedule : async (nextVisibleAt) => {
-                const futureTriggerTime = new Date(nextVisibleAt);
-                const currentTime = new Date();
-
-                const safeBufferSeconds = 1;
-                const inTheFutureSeconds = Math.floor((futureTriggerTime.getTime() - currentTime.getTime()) / 1000) + safeBufferSeconds;
-
-                this.logger.log(`[Scheduler] : Scheduled tick execution request`, `${(inTheFutureSeconds).toFixed(2)}s`);
-
-                const continuationOwnerId = ctx.currentExecutionId;
-                const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
-
-                await this.triggerSelfInvocation({
-                    continuationOwnerId,
-                    isEdpLock,
-                    isIdpLock,
-                    pooler,
-                    queue,
-                    delaySec : inTheFutureSeconds,
-                    targetEdpQueue : targetEdpQueue
-                })
-
-                PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
-            },
-            */
             onFutureSchedule : async (nextVisibleAt) => {
                 const targetMs = nextVisibleAt + 1000;
                 const waitMs = Math.max(0, targetMs - Date.now());
@@ -206,11 +180,6 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
                     if (delayMs > 0) {
                         const { maxNextTickDelayMs } = this.scheduler.getProfile(queue);
 
-                        if (delayMs > maxNextTickDelayMs) {
-                            this.logger.log(`[Isolate Runtime] : Delayed jobs for ${queue} (${Math.ceil(delayMs / 1000)}s) already handed to future schedule.`);
-                            continue;
-                        }
-
                         if (pooler == "event-driven-pooler") await cleanupEventDrivenPooler();
 
                         const targetMs = metrics.nextVisibleAt + 1000;
@@ -218,8 +187,12 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
                         const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000);
 
                         if (!claimed) {
-                            this.logger.log(`[Isolate Runtime] : Wakeup already pending for ${queue} at or before target. Skipping.`);
+                            this.logger.log(`[Serverless Runtime] : Wakeup already pending for ${queue} at or before target. Skipping.`);
                             continue;
+                        }
+                        
+                        if (delayMs > maxNextTickDelayMs) {
+                            this.logger.log(`[Serverless Runtime] : Delayed jobs for ${queue} (${Math.ceil(delayMs / 1000)}s) already handed to future schedule.`);
                         }
 
                         const wakeupDelaySec = Math.ceil(waitMs / 1000);
@@ -237,14 +210,14 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
                             })
                         }
                         catch (err) {
-                            this.logger.error(`[Isolate Runtime] : Self invoke failed.`, JSON.stringify(err));
+                            this.logger.error(`[Serverless Runtime] : Self invoke failed.`, JSON.stringify(err));
                             await this.storage.repository.clearWakeup(queue);
                             throw err;
                         }
 
                         if (pooler == "interval-driven-pooler") idpInvoked = true;
 
-                        this.logger.log(`[Isolate Runtime] : Delayed jobs exist for ${queue}. Lock released, wakeup scheduled in ${wakeupDelaySec}s.`);
+                        this.logger.log(`[Serverless Runtime] : Delayed jobs exist for ${queue}. Lock released, wakeup scheduled in ${wakeupDelaySec}s.`);
                         continue;
                     }
                 }

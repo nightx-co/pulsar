@@ -210,16 +210,15 @@ export class PostgresQueueRepository extends BaseQueueRepository {
     }
 
     override async claimWakeup(queue : string, targetMs : number, ttlMs : number) : Promise<boolean> {
-        const now = Date.now();
-        const expiresAt = now + ttlMs;
+        const safeTtlMs = Math.max(0, Math.trunc(ttlMs));
     
         const rows = await this.sql`
             INSERT INTO pulsar.queue_cache (key, field, value, expires_at)
-            VALUES (${`${this.prefix}:wakeup:${queue}`}, '', ${String(targetMs)}, ${expiresAt})
+            VALUES (${`${this.prefix}:wakeup:${queue}`}, '', ${String(targetMs)}, now_ms() + ${safeTtlMs}::bigint)
             ON CONFLICT (key, field) DO UPDATE
             SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
-            WHERE pulsar.queue_cache.expires_at <= ${now}
-               OR pulsar.queue_cache.value::bigint <= ${now}
+            WHERE pulsar.queue_cache.expires_at <= now_ms()
+               OR pulsar.queue_cache.value::bigint <= now_ms()
                OR pulsar.queue_cache.value::bigint > EXCLUDED.value::bigint
             RETURNING 1
         `;
