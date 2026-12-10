@@ -106,7 +106,7 @@ export type EngineQueuesConfig = {
      */
     interventionPolicy? : "tick" | "cycle" | "inherit";
 
-    deadLetterQueue? : string;
+    //deadLetterQueue? : string; -- opt for future implementation.
 }
 
 

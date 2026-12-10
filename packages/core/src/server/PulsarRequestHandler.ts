@@ -75,7 +75,9 @@ class PulsarRequestHandlerBuilder {
 
     private async handleReconcileConfiguration () : Promise<StandardResponse> {
         const engine = this.opts.getEngine(this.opts.instanceId);
-        return await engine.validateConfiguration();
+        const validationResponse = await engine.validateConfiguration();
+        await engine.shutdown("SIGNAL");
+        return validationResponse;
     }
 
     /**

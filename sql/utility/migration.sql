@@ -55,6 +55,7 @@ ALTER USER postgres SET search_path TO pulsar, public;
 -- ==========================================
 
 -- 2.1 Restart Table
+DROP TABLE IF EXISTS pulsar.pulsar_restart;
 CREATE TABLE IF NOT EXISTS pulsar.pulsar_restart (
     id          BIGSERIAL PRIMARY KEY,
     queue_name TEXT NOT NULL UNIQUE,
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS pulsar.pulsar_restart (
 
 
 -- 2.2 Health Check Table
+DROP TABLE IF EXISTS pulsar.health_check;
 CREATE TABLE IF NOT EXISTS pulsar.health_check (
     id                        INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     last_health_checked_at  TIMESTAMPTZ
@@ -77,6 +79,7 @@ CREATE SEQUENCE IF NOT EXISTS pulsar.unlogged_queue_locks_fencing_token_seq
     NO MAXVALUE
     CACHE 1;
 
+DROP TABLE IF EXISTS pulsar.queue_locks;
 CREATE TABLE IF NOT EXISTS pulsar.queue_locks (
     queue_name        TEXT PRIMARY KEY,
     fencing_token    INTEGER NOT NULL DEFAULT 1,

@@ -2,19 +2,19 @@
 import { createQueue } from "../helpers/defineQueue";
 
 export const Queue1 = createQueue({
-    queue: "q_5",
+    queue: "q_1",
     type : "STANDARD",
     concurrency: 1,
-    cycleTickLimit : 5,
+    cycleTickLimit : 10,
     maxJobsPerTick : 100_000,
     n: 10,
     sleep: 10,
     profile: "STANDARD",
-    pooler : "event-driven-pooler",
+    pooler : "interval-driven-pooler",
     stateTransitionPolicy : {
         enabled : false,
         idleThresholdTicks : 5,
-        idleTimingProfile : { activeTickDelayMs : 100, saturatedTickDelayMs : 100, maxNextTickDelayMs : 400000, idleTickDelayMs : 100 }
+        idleTimingProfile : "RELAXED"
     },
     interventionPolicy : "inherit",
     consumer : {
