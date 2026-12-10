@@ -129,7 +129,9 @@ export class TickController {
             await this.runtimeStrategy.scheduleTick(queueConfig, () => this.runTick(queueConfig))
         })
 
-        try {
+        this.inFlightTicks.add(promise);
+
+        try {            
             await promise;
         }
         finally {

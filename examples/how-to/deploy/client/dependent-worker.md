@@ -5,7 +5,7 @@ We will start by importing the `DependentWorker` class.
 ```typescript
 import {
   DependentWorker,
-} from "@nightx.co/pulsar-client/class";
+} from "@nightx.co/pulsar-client";
 ```
 
 The `DependentWorker` is significantly slower and is generally not recommended. However, if storage cannot be initialized on the consumer side, it may be the most practical approach.

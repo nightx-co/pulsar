@@ -1,4 +1,4 @@
-## Setup Pulsar Client in Edge Runtimes
+## Setup Pulsar Client in Cloudflare Worker
 
 We will start by importing the Pulsar client classes and storage drivers.
 
@@ -7,11 +7,8 @@ import {
   PostgresDriver,
   RedisDriver,
   PulsarUnifiedStorage,
-} from "npm:@nightx.co/pulsar-client/storage";
-
-import {
-  HttpWorker,
-} from "npm:@nightx.co/pulsar-client/class";
+  HttpWorker
+} from "@nightx.co/pulsar-client";
 ```
 
 For most edge and serverless runtimes, it is generally recommended to use the `HttpWorker`.
@@ -38,7 +35,7 @@ const cacheStorage = new RedisDriver({
 const postgresDriver = new PostgresDriver({
   connectionString:
     "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
-  connectionProtocol: "transaction", // Never use TCP on serverless and edge runtimes
+  connectionProtocol: "transcational", // Never use TCP on serverless and edge runtimes
 });
 
 const unifiedStorage = new PulsarUnifiedStorage({
@@ -55,7 +52,7 @@ The queue name must match the target queue configured in the Pulsar instance.
 If the queue name does not match the queue specified in the Pulsar instance's consumer configuration, the worker may fail to acknowledge the job and deregister the targeted worker. This can lead to repeated restarts or potentially a complete halt of the engine.
 
 ```typescript
-const queue = "q_5";
+const queue = "order_queue";
 ```
 
 The API key must be identical in both the Pulsar instance and the client.
@@ -95,27 +92,21 @@ The relevant documentation references will be added here.
 If the consumer or client is deployed in a serverless or edge environment, the response must be returned as soon as possible.
 
 ```typescript
-Deno.serve(async (req: Request) => {
-  EdgeRuntime.waitUntil(
-    async () => {
-      await httpWorker.handle(req, async (job) => {
+import { waitUntil } from "cloudflare:workers";
+
+export default {
+  async fetch(request, env, ctx) {
+    waitUntil(
+      httpWorker.handle(request, async (job) => {
         await job.ack(true);
-      });
-    },
-  );
+      })
+    );
 
-  return new Response(
-    JSON.stringify({ status: "success" }),
-    {
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
-  );
-});
+    return new Response("Success");
+  },
+};
 ```
-
 
 ## References
 
-- [Setting Up a Consumer with a Dependent Worker in Serverless and Edge Runtimes](./deployment/persistent-runtime.mdx)
+- [Setting Up a Consumer with a Dependent Worker in Serverless and Edge Runtimes](../serverless/dependent-worker-on-serverless.md)

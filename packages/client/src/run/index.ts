@@ -8,9 +8,7 @@ import { Worker } from "../class/main-worker";
 
 const cacheStorage = new RedisDriver({
     protocol : "tcp",
-    connectionString : "127.0.0.1:6379",
-    //connectionString: "redis://localhost:32774",
-    //connectionString : 'rediss://default:AWHpAAIncDI5MGE0OWNhYWNmNjc0M2ZkYjY1MGY4NDA1NzY4ZTEwOHAyMjUwNjU@complete-silkworm-25065.upstash.io:6379'
+    connectionString : "127.0.0.1:6379"
 })
 
 const postgresDriver = new PostgresDriver({
@@ -26,7 +24,6 @@ const unifiedStorage = new PulsarUnifiedStorage ({
 })
 
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
-//const apiKey = '7PN8SKr2gH7zcZXN4D7SxaVkZJrRomsB4Nm9kwdu0ICKQ3euiWv96w0t2JfzhqZUTiZzUKVxdHpGUnUyhlPGBM1oe1CGfQgfrGfVYfrMeT7Aj8SV5GylMBma5jeEap24';
 
 // new Worker('q_6',
 //     async (job) => {
