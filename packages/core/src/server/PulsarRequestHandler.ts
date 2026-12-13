@@ -181,6 +181,8 @@ class PulsarRequestHandlerBuilder {
                     await this.opts.unifiedStorage.repository.clearWakeup(targetQueue);
                 }
 
+                engine.beginLifecycle();
+
                 if (isEventDriven && targetQueue) {
                     await engine.triggerQueue(targetQueue);
                 }
@@ -194,6 +196,7 @@ class PulsarRequestHandlerBuilder {
                 }
             }
             catch (err) {
+                engine.releaseLifecycle();
                 if (this.onErrorHook) {
                     const customErrResponse = this.onErrorHook(err);
                     if (customErrResponse) {
@@ -207,7 +210,8 @@ class PulsarRequestHandlerBuilder {
             }
             finally {
                 await engine.awaitPendingShutdown();
-            }   
+                console.log(`[Handler] lifecycle finished, returning response`);
+            }
         }
         catch (error) {
             console.error("[PulsarRequestHandlerBuilder] engine execution failed:", error instanceof Error ? error.stack : error);

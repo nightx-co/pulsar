@@ -33,6 +33,9 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
     private gracefulShutdownPromise : Promise<void> | null = null;
     private shuttingDown = false;
 
+    private lifecyclePromise : Promise<void> | null = null;
+    private resolveLifecycle : (() => void) | null = null;
+
     private runtimeTimeExceededInvoked : boolean = false;
     private activeQueues = new Set<EngineQueuesConfig>();
 
@@ -120,8 +123,25 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         return await this.tickController.runTick(queueConfig);
     }
 
+    public beginLifecycle() {
+        if (!this.runtimeStrategy.shouldShutdownOnCycleComplete) return;
+        if (this.resolveLifecycle) return;
+    
+        this.shutdownPromise = null;
+        this.lifecyclePromise = new Promise<void>((resolve) => {
+            this.resolveLifecycle = resolve;
+        });
+    }
+
+    public releaseLifecycle() {
+        const resolve = this.resolveLifecycle;
+        this.resolveLifecycle = null;
+        resolve?.();
+    }    
+
     public async shutdown (source : ShutdownSource = 'CYCLE') {
-        this.shutdownPromise ??= this.doShutdown(source);
+        //this.shutdownPromise ??= this.doShutdown(source);
+        this.shutdownPromise ??= this.doShutdown(source).finally(() => this.releaseLifecycle());
         return this.shutdownPromise;
     }
 
@@ -148,6 +168,10 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         if (!continuationScheduled) {
             await this.releaseExecutionLock(this.lockKey, this.currentExecutionId);
         }
+
+        this.clock.stopRemainingTimeWatchdog();
+        this.runtimeStrategy.clearDeferredTimers();
+        await this.tickController.shutdown();
 
         await this.storage.ops.unsubscribeAllDatabaseEvents();
         await this.storage.ops.pingHealthCheck();
@@ -252,8 +276,10 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
     }
     
     public async awaitPendingShutdown() {
+        if (this.lifecyclePromise) await this.lifecyclePromise;
         await PulsarEventBus.drain();
         if (this.shutdownPromise) await this.shutdownPromise;
+        this.lifecyclePromise = null;
     }
 
     public async deleteScheduledRestart(queue : string | '__GLOBAL__') {

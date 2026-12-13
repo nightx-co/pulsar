@@ -13,7 +13,6 @@ const cacheStorage = new RedisDriver({
 
 const postgresDriver = new PostgresDriver({
     connectionString: "postgresql://postgres:password@localhost:5432/postgres",
-    //connectionString: "postgres://supabase_admin:app_password@localhost:32775/order_processing_demo_database",
     connectionProtocol : 'tcp',
 })
 
@@ -25,12 +24,12 @@ const unifiedStorage = new PulsarUnifiedStorage ({
 
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
 
-// new Worker('q_6',
-//     async (job) => {
-//         job.ack(true);
-//     },
-//     { storage : unifiedStorage, concurrency : 1, wsConnectionString : 'http://localhost:4501', apiKey, reconnectionDelay : 2000 }
-// )
+new Worker('q_1',
+    async (job) => {
+        job.ack(true);
+    },
+    { storage : unifiedStorage, concurrency : 1, wsConnectionString : 'http://localhost:4501', apiKey, reconnectionDelay : 2000, logger : console }
+)
 
 // new Worker('q_6',
 //     async (job) => {
@@ -64,6 +63,7 @@ const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx
     AND SENDING 200 RIGHT AWAY SOLVES UNNESSECERY REQUEST.
 */
 
+/*
 Bun.serve({
     port: 3001,
     fetch: handler,
@@ -80,7 +80,7 @@ console.log(`Consumer Sever Listening On Port : 3009`);
 //const httpWorker = new HttpWorker('q_5', { storage : unifiedStorage, concurrency : 1, apiKey });
 //const httpWorker2 = new HttpWorker('q_6', { storage : unifiedStorage, concurrency : 1, apiKey });
 
-const httpWorker = new HttpWorker('q_2', { storage : unifiedStorage, concurrency : 1, apiKey });
+const httpWorker = new HttpWorker('q_1', { storage : unifiedStorage, concurrency : 1, apiKey });
 
 async function handler(request : Request) : Promise<Response> {
     const userAgent = request.headers.get("user-agent") || "";

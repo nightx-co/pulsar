@@ -99,9 +99,11 @@ export abstract class PulsarCore {
         this.storage.connect();
         this.storage.bindInstanceId(instanceId);
         
+        const SHUTDOWN_RESERVE_MS = 8000; // 8s
+
         this.clock = new PulsarClock({
             maxExecutionBudgetSec,
-            safetyBufferMs: 0,
+            safetyBufferMs: SHUTDOWN_RESERVE_MS,
             maxTrackHistory : 500,
             enabled : true
         })
