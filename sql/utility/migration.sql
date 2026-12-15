@@ -55,7 +55,6 @@ ALTER USER postgres SET search_path TO pulsar, public;
 -- ==========================================
 
 -- 2.1 Restart Table
-DROP TABLE IF EXISTS pulsar.pulsar_restart;
 CREATE TABLE IF NOT EXISTS pulsar.pulsar_restart (
     id          BIGSERIAL PRIMARY KEY,
     queue_name TEXT NOT NULL UNIQUE,

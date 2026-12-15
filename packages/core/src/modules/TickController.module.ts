@@ -9,6 +9,7 @@ import type { PulsarClock } from "../subsys/PulsarClock.ts";
 import type { PulsarUnifiedStorage } from "../storage/PulsarStorage.ts";
 import type { EngineQueuesConfig } from "../types/queue.types.ts";
 import type { PulsarRuntimeCore } from "../shared/PulsarRuntimeCore.ts";
+import { withTimeout } from "../helpers/withTimeout.ts";
 
 interface ITickController {
     clock : PulsarClock;
@@ -131,7 +132,7 @@ export class TickController {
 
         this.inFlightTicks.add(promise);
 
-        try {            
+        try {
             await promise;
         }
         finally {
@@ -148,7 +149,7 @@ export class TickController {
             this.tickState.set(queue, { ...state, stopped: true });
             this.scheduler.cancel(queue);
             this.clock.clear(queue);
-            this.runtimeStrategy.clearDeferredTimers(queue);
+            this.runtimeStrategy.purgeTimersAndAwaitPromises(queue);
 
             const allStopped = config.raw.queues.every((q) => {
                 const s = this.tickState.get(q.queue);
@@ -175,28 +176,14 @@ export class TickController {
             this.endTick(queue);
         }
 
-        this.runtimeStrategy.clearDeferredTimers();
-
-        if (this.inFlightTicks.size === 0) {
-            return;
+        if (this.inFlightTicks.size > 0) {
+            const pendingTicks = Array.from(this.inFlightTicks);
+            await withTimeout(Promise.allSettled(pendingTicks), drainTimeoutMs, `${pendingTicks.length} in-flight tick(s)`, this.logger);
         }
 
-        const pending = Array.from(this.inFlightTicks);
-        const drainPromise = Promise.allSettled(pending).then(() => undefined);
-
-        if (drainTimeoutMs <= 0) {
-            await drainPromise;
-            return;
+        for (const [queue] of this.tickState.entries()) {
+            this.scheduler.cancel(queue);
         }
-
-        await Promise.race([drainPromise,
-            new Promise<void>((resolve) => {
-                setTimeout(() => {
-                    this.logger.warn(`[TickController] : Timed out after ${drainTimeoutMs}ms waiting for ${this.inFlightTicks.size} in flight tick(s).`);
-                    resolve();
-                }, drainTimeoutMs);
-            })
-        ])
     }
 
     private initializeTickState(q : EngineQueuesConfig) {

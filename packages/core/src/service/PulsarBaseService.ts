@@ -24,6 +24,7 @@ import type { IsolateInstance } from './Isolate.service.ts';
 import type { EngineConfig } from '../types/base.types.ts';
 import type { IIntegration, IntegrationConstructor, IntegrationMap } from '../types/integrations.types.ts';
 import type { PulsarRuntimeCore, RuntimeDependencies } from '../shared/PulsarRuntimeCore.ts';
+import { ISOLATE_DEFAULT_SAFE_BUFFER_SEC } from '../static/config.ts';
 
 /**
  * Core abstract base class for the Pulsar engine ecosystem.
@@ -88,7 +89,7 @@ export abstract class PulsarCore {
         const isolate = config.get('isolate')!;
 
         if(isV8Isolate) {
-            maxExecutionBudgetSec = Math.max(0, isolate.remainingTimeSec - 5);
+            maxExecutionBudgetSec = Math.max(0, isolate.remainingTimeSec);
         }
         else if(config.raw.runtime === PulsarRuntime.SERVERLESS_VM) {
             maxExecutionBudgetSec = config.raw.timeoutSec;

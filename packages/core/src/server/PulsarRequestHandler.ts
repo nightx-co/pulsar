@@ -56,6 +56,10 @@ class PulsarRequestHandlerBuilder {
         const { url : rawUrl, method, body, headers } = await parseRequest(req);
 
         const url = new URL(rawUrl);
+        
+        if (url.pathname.endsWith("/validate_config")) {
+            return await this.handleReconcileConfiguration();
+        }
 
         const actionResponse = await this.queueActionHandler.tryHandle({
             pathname: url.pathname,
@@ -66,18 +70,18 @@ class PulsarRequestHandlerBuilder {
 
         if (actionResponse) return actionResponse;
 
-        if (url.pathname.endsWith("/validate_config") && method == "POST") {
-            return await this.handleReconcileConfiguration();
-        }
-
         return await this.handleEngineExecution(req);
     }
 
     private async handleReconcileConfiguration () : Promise<StandardResponse> {
         const engine = this.opts.getEngine(this.opts.instanceId);
-        const validationResponse = await engine.validateConfiguration();
-        await engine.shutdown("SIGNAL");
-        return validationResponse;
+
+        try {
+            return await engine.validateConfiguration();
+        }
+        finally {
+            await engine.shutdown("SIGNAL");
+        }
     }
 
     /**

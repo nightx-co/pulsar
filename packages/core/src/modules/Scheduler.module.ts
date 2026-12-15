@@ -24,7 +24,7 @@ interface ScheduleOptions {
     /** Specialized handler when scheduling near-term delayed jobs */
     onUpcomingDelayedNext?: (upcomingTimeMs : number) => void | Promise<void>;
     /** Async hook for long delays exceeding maxTimerMs (e.g. persistent state / external triggers) */
-    onFutureSchedule?: (nextVisibleAt : number) => Promise<void>;
+    onFutureSchedule?: (nextVisibleAt : number) => Promise<void> | void;
 }
 
 const MAX_SAFE_TIMEOUT_MS = 2_147_483_647;
@@ -110,9 +110,7 @@ export class Scheduler {
 
             // Long delay handing over to external Redis/Trigger safety nets
             if (onFutureSchedule) {
-                onFutureSchedule(nextVisibleAt).catch((err) =>
-                    console.error(`Scheduler error setting long delay for ${queue}:`, err)
-                )
+                onFutureSchedule(nextVisibleAt);
             }
             return;
         }

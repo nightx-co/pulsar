@@ -10,6 +10,7 @@ import type { TimingProfile, TimingProfileType } from "../static/TimingProfile.t
 
 import type { EngineQueuesConfig } from "../types/queue.types.ts";
 import type { IRuntimeExecutionContext } from "../runtimes/runtimeTypes.ts";
+import { withTimeout } from "../helpers/withTimeout.ts";
 
 export type ShutdownSource = 'CYCLE' | 'SIGNAL';
 export type SpawnerAlgorithm = "ROUND_ROBIN" | "LEAST_CONNECTIONS" | "CBS";
@@ -159,19 +160,18 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         if (source === 'CYCLE') {
             continuationScheduled = await this.runtimeStrategy.handleCycleCompletion(this.executionContext);
         }
+        
+        this.clock.stopRemainingTimeWatchdog();
+        await this.tickController.shutdown();
+        await withTimeout(this.runtimeStrategy.purgeTimersAndAwaitPromises(), 3000, 'scheduler callbacks', this.logger);
 
         // deadRun decides whether a continuation is being scheduled for THIS
         // lock's queue(s). If yes, the lock must stay held under this instanceId
         // until the continuation lands and renews it — releasing now would open
         // a window for an unrelated request to win the lock first.
-
         if (!continuationScheduled) {
             await this.releaseExecutionLock(this.lockKey, this.currentExecutionId);
         }
-
-        this.clock.stopRemainingTimeWatchdog();
-        this.runtimeStrategy.clearDeferredTimers();
-        await this.tickController.shutdown();
 
         await this.storage.ops.unsubscribeAllDatabaseEvents();
         await this.storage.ops.pingHealthCheck();

@@ -66,6 +66,8 @@ export abstract class PulsarRuntimeCore implements IPulsarRuntime {
         this.memory = createRuntimeCacheStorage();
     }
 
+    protected pendingPromiseCallbacks = new Set<Promise<unknown>>();
+
     abstract onBoot(ctx : IRuntimeExecutionContext) : void;
     abstract onStart(ctx : IRuntimeExecutionContext) : Promise<void>;
     abstract handleCycleCompletion(ctx : IRuntimeExecutionContext) : Promise<boolean>;
@@ -79,7 +81,7 @@ export abstract class PulsarRuntimeCore implements IPulsarRuntime {
         RUNTIME METHOD SO THE RUNTIME CAN TAKE ACTION, SUCH AS ENDING THE TICK PROCESS, WITH GREATER ACCURACY.
     */
     abstract onTimeExceed(ctx : IRuntimeExecutionContext) : Promise<void>;
-    abstract clearDeferredTimers(queue? : string) : void;
+    abstract purgeTimersAndAwaitPromises(queue? : string) : Promise<void>;
     public abstract executeTick(queueConfig: EngineQueuesConfig, tickRunner: () => Promise<void>) : Promise<void>;
     abstract scheduleTick(queueConfig: EngineQueuesConfig, tickRunner: () => Promise<void>) : Promise<void>;
 
@@ -165,5 +167,22 @@ export abstract class PulsarRuntimeCore implements IPulsarRuntime {
         }
 
         return state;
+    }
+
+    protected async trackPromiseCallback(fn: () => Promise<unknown> | void) {
+        if (this.runtimeContext.isShuttingDown) return;
+    
+        const p : Promise<unknown> = Promise.resolve()
+            .then(() => fn())
+            .catch((err) => this.logger.error(`[Runtime] : Tracked callback failed.`, err))
+            .finally(() => this.pendingPromiseCallbacks.delete(p));
+    
+        this.pendingPromiseCallbacks.add(p);
+    }
+
+    protected async resolvePromiseCallbacks() {
+        if (this.pendingPromiseCallbacks.size > 0) {
+            await Promise.allSettled(Array.from(this.pendingPromiseCallbacks));
+        }
     }
 }
