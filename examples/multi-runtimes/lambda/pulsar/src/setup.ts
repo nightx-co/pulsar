@@ -7,7 +7,7 @@ import { API_KEY, POSTGRESSQL_TCP, REDIS_TCP } from '../../../environment_vars';
 
 const Queue5 = createQueue({
     queue: "q_5",
-    type : "STANDER",
+    type : "STANDARD",
     concurrency: 1,
     cycleTickLimit : 10,
     maxJobsPerTick : 10_0000,

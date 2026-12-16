@@ -144,8 +144,6 @@ export const orderQueue = createQueue({
     idleTimingProfile: "RELAXED",
   }, // Recommended for serverless runtimes and resource-constrained environments
 
-  deadLetterQueue: "dlq_q_1", // Future patch
-
   consumer: {
     type: "http",
     url: "your_consumer_function_url",

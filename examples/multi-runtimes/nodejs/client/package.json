@@ -5,7 +5,7 @@
     "private": true,
     "scripts": {
         "dev": "tsx watch src/index.ts",
-        "build": "tsc",
+        "build": "tsc --outDir dist --noEmit false",
         "start": "node dist/index.js"
     },
     "devDependencies": {

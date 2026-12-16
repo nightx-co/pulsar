@@ -23,25 +23,25 @@ The `DependentWorker` generally provides lower throughput. If the throughput req
 
 You can refer to the following documentation to understand when and where to use each worker:
 
-- [When to Use a Dependent Worker](http://pulsar-docks/when-to-use-depended-worker.mdx)
+- [When to Use a Dependent Worker](./dependent-worker.md)
 
 ## Define Storage
 
 ```typescript
 const cacheStorage = new RedisDriver({
   protocol: "http", // Must use HTTP for serverless runtimes
-  connectionString: "your_redis_http_url", // HTTP endpoint
+  url: "your_redis_http_url", // HTTP endpoint
   token: "example_token",
 });
 
 const postgresDriver = new PostgresDriver({
-  connectionString:
-    "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+  connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
   connectionProtocol: "transactional", // Never use TCP on serverless runtimes
 });
 
+// Must match the Pulsar instance storage configuration, if Redis is added there, add it here as well.
 const unifiedStorage = new PulsarUnifiedStorage({
-  cache: cacheStorage, // Optional field
+  cache: cacheStorage,
   db: postgresDriver,
   strategy: "AUTO",
 });
@@ -72,7 +72,7 @@ export const worker = new HttpWorker(queue, {
   apiKey: API_KEY,
   storage: unifiedStorage,
   concurrency: 1,
-  logger, // A custom logger can be integrated in the same way as the Pulsar engine
+  logger : console, // A custom logger can be integrated in the same way as the Pulsar engine
 });
 ```
 

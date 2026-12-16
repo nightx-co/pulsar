@@ -28,16 +28,16 @@ You can refer to the following documentation to understand when and where to use
 ```typescript
 const cacheStorage = new RedisDriver({
   protocol: "http", // Must use HTTP for serverless and edge runtimes
-  connectionString: "your_redis_url", // HTTP endpoint
+  url: "your_redis_url", // HTTP endpoint
   token: "your_token",
 });
 
 const postgresDriver = new PostgresDriver({
-  connectionString:
-    "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+  connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
   connectionProtocol: "transaction", // Never use TCP on serverless and edge runtimes
 });
 
+// Must match the Pulsar instance storage configuration, if Redis is added there, add it here as well.
 const unifiedStorage = new PulsarUnifiedStorage({
   cache: cacheStorage, // Optional field
   db: postgresDriver,

@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-sloppy-imports
 
-import { Queue1, Queue2 } from "./Queues.ts";
+import { pdfGenerateQueue, Queue2 } from "./Queues.ts";
 
 import { IsolateInstance, Pulsar, PulsarRuntime } from "@nightx.co/pulsar";
 import { RedisDriver, PostgresDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
@@ -23,7 +23,7 @@ const unifiedStorage = new PulsarUnifiedStorage({
     strategy : "AUTO",
 })
 
-const instanceId = 'eu-central-1';
+const instanceId = 'local-edge-runtime-1';
 const apiKey = "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx"; // Non-confidential
 
 const isolate = new IsolateInstance(60);
@@ -38,7 +38,7 @@ const getEngine = (instanceId : string) : Pulsar => {
         isolate : isolate,
         queues : [
             //Queue1,
-            Queue2
+            pdfGenerateQueue
         ],
         swarmConfig : {
             maxGlobalConcurrency : 100,
@@ -54,12 +54,7 @@ const getEngine = (instanceId : string) : Pulsar => {
             tickConcurrency : "sequential"
         },
         integrations : [PulsarLoggerIntegrations, PulsarEventsIntegrations],
-        logger : {
-            log : console.log,
-            error : console.error,
-            warn : console.warn,
-            debug : console.debug,
-        }
+        logger : console
     })
 }
 

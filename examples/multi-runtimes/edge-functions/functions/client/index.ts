@@ -16,19 +16,14 @@ const unifiedStorage = new PulsarUnifiedStorage({
     strategy : "AUTO",
 })
 
-const queue = "q_1";
+const queue = "pdf-generate-queue";
 const API_KEY = "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx"; // Non-confidential
 
 const httpWorker = new HttpWorker(queue, {
     apiKey : API_KEY,
     storage : unifiedStorage,
     concurrency : 1,
-    logger : {
-        log : () => {},
-        warn : () => {},
-        error : () => {},
-        debug : () => {},
-    }
+    logger : console
 });
 
 Deno.serve(async (req : Request) => {

@@ -1,6 +1,5 @@
 // deno-lint-ignore-file no-sloppy-imports
 import { PostgresDriver, RedisDriver, PulsarUnifiedStorage, HttpWorker } from "@nightx.co/pulsar-client";
-//import { HttpWorker } from "@nightx.co/pulsar-client/class";
 
 const cacheStorage = new RedisDriver({
     protocol : "tcp",

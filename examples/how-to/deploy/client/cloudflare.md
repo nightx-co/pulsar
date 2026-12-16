@@ -33,13 +33,13 @@ const cacheStorage = new RedisDriver({
 });
 
 const postgresDriver = new PostgresDriver({
-  connectionString:
-    "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+  connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
   connectionProtocol: "transcational", // Never use TCP on serverless and edge runtimes
 });
 
+// Must match the Pulsar instance storage configuration, if Redis is added there, add it here as well.
 const unifiedStorage = new PulsarUnifiedStorage({
-  cache: cacheStorage, // Optional field
+  cache: cacheStorage,
   db: postgresDriver,
   strategy: "AUTO",
 });

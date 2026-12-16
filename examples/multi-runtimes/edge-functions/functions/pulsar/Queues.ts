@@ -1,8 +1,8 @@
 // deno-lint-ignore-file no-sloppy-imports
 import { createQueue } from "@nightx.co/pulsar";
 
-export const Queue1 = createQueue({
-    queue: "q_1",
+export const pdfGenerateQueue = createQueue({
+    queue: "pdf-generate-queue",
     type : "STANDARD",
     concurrency: 1,
     cycleTickLimit : 10,
@@ -10,10 +10,9 @@ export const Queue1 = createQueue({
     n: 10,
     sleep: 10,
     profile: "STANDARD",
-    pooler : "interval-driven-pooler",
+    pooler : "event-driven-pooler",
     interventionPolicy : "inherit",
     stateTransitionPolicy : { enabled : false },
-    deadLetterQueue : "dlq_q_1",
     consumer : {
         type : "http",
         url : "http://host.docker.internal:9999/client",
@@ -33,7 +32,6 @@ export const Queue2 = createQueue({
     pooler : "event-driven-pooler",
     interventionPolicy : "inherit",
     stateTransitionPolicy : { enabled : false },
-    deadLetterQueue : "dlq_q_1",
     consumer : {
         type : "http",
         url : "http://host.docker.internal:9999/client-2",

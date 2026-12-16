@@ -30,16 +30,16 @@ You can refer to the following documentation to understand when and where to use
 ```typescript
 const cacheStorage = new RedisDriver({
   protocol: "http", // Must use HTTP for serverless runtimes
-  connectionString: "your_redis_url", // HTTP endpoint
+  url: "your_redis_url", // HTTP endpoint
   token: "your_token",
 });
 
 const postgresDriver = new PostgresDriver({
-  connectionString:
-    "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+  connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
   connectionProtocol: "transactional", // Never use TCP on serverless runtimes
 });
 
+// Must match the Pulsar instance storage configuration, if Redis is added there, add it here as well.
 const unifiedStorage = new PulsarUnifiedStorage({
   cache: cacheStorage, // Optional field
   db: postgresDriver,
@@ -72,7 +72,7 @@ const httpWorker = new HttpWorker(queue, {
   apiKey: API_KEY,
   storage: unifiedStorage,
   concurrency: 1,
-  logger, // A custom logger can be integrated in the same way as the Pulsar engine
+  logger : console, // A custom logger can be integrated in the same way as the Pulsar engine
 });
 ```
 
