@@ -55,8 +55,7 @@ const cacheStorage = new RedisDriver({
 });
 
 const postgresDriver = new PostgresDriver({
-  connectionString:
-    "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+  connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
   connectionProtocol: "transactional", // Never use TCP on serverless runtimes
 });
 
@@ -91,7 +90,7 @@ Next, define the following three variables.
 // MAX_ISOLATE_LIFESPAN_SEC must match the wall-clock time
 // provided by the runtime.
 
-const MAX_ISOLATE_LIFESPAN_MS = 180_000;
+const MAX_ISOLATE_LIFESPAN_SEC = 150;
 
 // Instance ID for this Pulsar instance.
 //

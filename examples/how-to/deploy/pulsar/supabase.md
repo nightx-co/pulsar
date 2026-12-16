@@ -58,8 +58,7 @@ const cacheStorage = new RedisDriver({
 });
 
 const postgresDriver = new PostgresDriver({
-    connectionString:
-        "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+    connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
     connectionProtocol: "transactional", // Never use TCP on serverless and edge runtimes
 });
 
@@ -94,7 +93,7 @@ Next, define the following three variables.
 // For edge runtimes, MAX_ISOLATE_LIFESPAN_SEC must match
 // the wall-clock time provided by the runtime.
 
-const MAX_ISOLATE_LIFESPAN_SEC = 149;
+const MAX_ISOLATE_LIFESPAN_SEC = 150;
 
 // Instance ID for this Pulsar instance.
 //
@@ -170,8 +169,6 @@ For Supabase Edge Functions, use the Authorization header with your Supabase Ano
 For more information about configuring asynchronous Lambda invocation through API Gateway, refer to the following documentation:
 
 - [Configure Lambda asynchronous invocation in the API Gateway console](https://docs.aws.amazon.com/apigateway/latest/developerguide/set-up-lambda-integration-async.html)
-
-
 - [Setting Up a Consumer in Serverless and Edge Runtimes](./deployment/persistent-runtime.mdx)
 
 ### Create the Engine

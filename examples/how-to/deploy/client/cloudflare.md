@@ -109,4 +109,4 @@ export default {
 
 ## References
 
-- [Setting Up a Consumer with a Dependent Worker in Serverless and Edge Runtimes](../serverless/dependent-worker-on-serverless.md)
+- [Setting Up a Consumer with a Dependent Worker in Serverless and Edge Runtimes](./dependent-worker.md)

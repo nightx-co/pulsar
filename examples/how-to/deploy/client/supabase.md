@@ -58,8 +58,7 @@ const queue = "q_5";
 The API key must be identical in both the Pulsar instance and the client.
 
 ```typescript
-const API_KEY =
-  "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx";
+const API_KEY = "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx";
 ```
 
 ## Initialize the HttpWorker
@@ -94,11 +93,11 @@ If the consumer or client is deployed in a serverless or edge environment, the r
 ```typescript
 Deno.serve(async (req: Request) => {
   EdgeRuntime.waitUntil(
-    async () => {
-      await httpWorker.handle(req, async (job) => {
+    httpWorker
+      .handle(req, async (job) => {
         await job.ack(true);
-      });
-    },
+      })
+      .catch((err) => console.error("background job failed:", err)),
   );
 
   return new Response(
@@ -112,7 +111,6 @@ Deno.serve(async (req: Request) => {
 });
 ```
 
-
 ## References
 
-- [Setting Up a Consumer with a Dependent Worker in Serverless and Edge Runtimes](./dependent-worker-on-serverless.md)
+- [Setting Up a Consumer with a Dependent Worker in Serverless and Edge Runtimes](./dependent-worker.md)
