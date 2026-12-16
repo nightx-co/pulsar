@@ -20,25 +20,25 @@ import {
   Pulsar,
   PulsarRuntime,
   createQueue,
-} from "@nightx.co/pulsar@latest";
+} from "@nightx.co/pulsar";
 
 // Storage classes
 import {
   RedisDriver,
   PostgresDriver,
   PulsarUnifiedStorage,
-} from "@nightx.co/pulsar@latest/storage";
+} from "@nightx.co/pulsar/storage";
 
 // HTTP request handler
 import {
   createPulsarRequestHandler,
-} from "@nightx.co/pulsar@latest/server";
+} from "@nightx.co/pulsar/server";
 
 // Optional integrations for custom logging and events
 import {
   PulsarLoggerIntegrations,
   PulsarEventsIntegrations,
-} from "@nightx.co/pulsar@latest/integrations";
+} from "@nightx.co/pulsar/integrations";
 ```
 
 ### Define the Storage
@@ -50,14 +50,13 @@ Redis is optional. However, adding Redis can improve throughput and reduce datab
 ```typescript
 const cacheStorage = new RedisDriver({
   protocol: "http", // Must use HTTP for serverless runtimes
-  connectionString: "your_redis_url", // HTTP endpoint
+  url: "your_redis_url", // HTTP endpoint
   token: "your_token",
 });
 
 const postgresDriver = new PostgresDriver({
-  connectionString:
-    "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
-  connectionProtocol: "transcational", // Never use TCP on serverless runtimes
+  connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+  connectionProtocol: "transactional", // Never use TCP on serverless runtimes
 });
 
 const unifiedStorage = new PulsarUnifiedStorage({
@@ -88,10 +87,10 @@ Next, define the following three variables.
 // self-invocation process. This may lead to restarts
 // and cause delays.
 //
-// MAX_ISOLATE_LIFESPAN_MS must match the wall-clock time
+// MAX_ISOLATE_LIFESPAN_SEC must match the wall-clock time
 // provided by the runtime.
 
-const MAX_ISOLATE_LIFESPAN_MS = 180_000;
+const MAX_ISOLATE_LIFESPAN_SEC = 150;
 
 // Instance ID for this Pulsar instance.
 //
@@ -119,7 +118,7 @@ The `IsolateInstance` must be initialized outside the handler function.
 
 ```typescript
 const isolate = new IsolateInstance(
-  MAX_ISOLATE_LIFESPAN_MS,
+  MAX_ISOLATE_LIFESPAN_SEC,
 );
 ```
 
@@ -130,7 +129,7 @@ Create a new file named `queue.ts` and define your queue.
 ```typescript
 export const orderQueue = createQueue({
   queue: "order_queue",
-  type: "STANDER",
+  type: "STANDARD",
   concurrency: 1,
   cycleTickLimit: 10, // Keep it at 5–10 maximum when using multiple queues
   maxJobsPerTick: 10_0000,
@@ -142,10 +141,8 @@ export const orderQueue = createQueue({
 
   stateTransitionPolicy: {
     enabled: true,
-    idleTimingProfile: "ULTRA_EFFICIENT",
+    idleTimingProfile: "RELAXED",
   }, // Recommended for serverless runtimes and resource-constrained environments
-
-  deadLetterQueue: "dlq_q_1", // Future patch
 
   consumer: {
     type: "http",
@@ -165,9 +162,7 @@ The engine must be wrapped inside a wrapper function. The same applies to server
 
 ```typescript
 const getEngine = (instanceId: string): Pulsar => {
-  console.log(`engine get called`);
-
-  const engine = new Pulsar({
+  return new Pulsar({
     instanceId, // Required
     apiKey, // Required
     runtime: PulsarRuntime.V8_ISOLATE, // Required
@@ -234,24 +229,8 @@ const getEngine = (instanceId: string): Pulsar => {
     // or Grafana, you can use it to stream logs to your
     // provider instead of using console logging.
 
-    logger: {
-      log: console.log,
-      error: console.error,
-      warn: console.warn,
-      debug: console.debug,
-    },
-
-    // Optional interval events.
-    //
-    // These include events such as restarts, executed ticks,
-    // and when all jobs in a queue have been processed.
-
-    onEvents: {
-      queueComplete: (ctx) => console.log(ctx.queue),
-    },
+    logger: console
   });
-
-  return engine; // Finally, return the engine
 };
 ```
 
@@ -265,6 +244,7 @@ export const requestHandler = createPulsarRequestHandler({
   instanceId, // Required
   unifiedStorage, // Required
   isolate, // Required for V8 isolate runtimes
+  apiKey, // Required
 });
 ```
 

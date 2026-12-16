@@ -1,4 +1,4 @@
-## Setup Pulsar Client in Cloudflare Worker
+## Setup Pulsar Client in Edge Runtimes
 
 We will start by importing the Pulsar client classes and storage drivers.
 
@@ -7,11 +7,8 @@ import {
   PostgresDriver,
   RedisDriver,
   PulsarUnifiedStorage,
-} from "@nightx.co/pulsar-client/storage";
-
-import {
   HttpWorker,
-} from "@nightx.co/pulsar-client/class";
+} from "npm:@nightx.co/pulsar-client";
 ```
 
 For most edge and serverless runtimes, it is generally recommended to use the `HttpWorker`.
@@ -31,16 +28,16 @@ You can refer to the following documentation to understand when and where to use
 ```typescript
 const cacheStorage = new RedisDriver({
   protocol: "http", // Must use HTTP for serverless and edge runtimes
-  connectionString: "your_redis_url", // HTTP endpoint
+  url: "your_redis_url", // HTTP endpoint
   token: "your_token",
 });
 
 const postgresDriver = new PostgresDriver({
-  connectionString:
-    "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
-  connectionProtocol: "transcational", // Never use TCP on serverless and edge runtimes
+  connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+  connectionProtocol: "transaction", // Never use TCP on serverless and edge runtimes
 });
 
+// Must match the Pulsar instance storage configuration, if Redis is added there, add it here as well.
 const unifiedStorage = new PulsarUnifiedStorage({
   cache: cacheStorage, // Optional field
   db: postgresDriver,
@@ -55,14 +52,13 @@ The queue name must match the target queue configured in the Pulsar instance.
 If the queue name does not match the queue specified in the Pulsar instance's consumer configuration, the worker may fail to acknowledge the job and deregister the targeted worker. This can lead to repeated restarts or potentially a complete halt of the engine.
 
 ```typescript
-const queue = "order_queue";
+const queue = "q_5";
 ```
 
 The API key must be identical in both the Pulsar instance and the client.
 
 ```typescript
-const API_KEY =
-  "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx";
+const API_KEY = "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx";
 ```
 
 ## Initialize the HttpWorker
@@ -95,21 +91,26 @@ The relevant documentation references will be added here.
 If the consumer or client is deployed in a serverless or edge environment, the response must be returned as soon as possible.
 
 ```typescript
-import { waitUntil } from "cloudflare:workers";
-
-export default {
-  async fetch(request, env, ctx) {
-    waitUntil(
-      httpWorker.handle(request, async (job) => {
+Deno.serve(async (req: Request) => {
+  EdgeRuntime.waitUntil(
+    httpWorker
+      .handle(req, async (job) => {
         await job.ack(true);
       })
-    );
+      .catch((err) => console.error("background job failed:", err)),
+  );
 
-    return new Response("Success");
-  },
-};
+  return new Response(
+    JSON.stringify({ status: "success" }),
+    {
+      headers: {
+        "Content-Type": "application/json",
+      },
+    },
+  );
+});
 ```
 
 ## References
 
-- [Setting Up a Consumer with a Dependent Worker in Serverless and Edge Runtimes](./deployment/persistent-runtime.mdx)
+- [Setting Up a Consumer with a Dependent Worker in Serverless and Edge Runtimes](./dependent-worker.md)

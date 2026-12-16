@@ -15,11 +15,11 @@ import { EventTriggerStrategy } from "../types/eventTriggerStrategry.types";
 import { shutdownListener } from "../helpers/gracefulShutdown";
 
 const cacheStorage = new RedisDriver({
-    protocol : "http",
-    //connectionString : "127.0.0.1:6379",
+    protocol : "tcp",
+    connectionString : "127.0.0.1:6379",
     //connectionString: "redis://localhost:32769",
-    token : 'example_token',
-    url : 'http://127.0.0.1:8079'
+    //token : 'example_token',
+    //url : 'http://127.0.0.1:8079'
 })
 
 const postgresDriver = new PostgresDriver({
@@ -38,7 +38,7 @@ const unifiedStorage = new PulsarUnifiedStorage({
 const INSTANCE_ID = 'eu-central-1';
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
 
-const isolate = new IsolateInstance(20);
+const isolate = new IsolateInstance(40);
 
 const getEngine = (instanceId : string) : Pulsar => {
     return new Pulsar({
@@ -46,11 +46,11 @@ const getEngine = (instanceId : string) : Pulsar => {
         instanceId : instanceId,
         apiKey : apiKey,
         storage : unifiedStorage,
-        isolate,
-        //timeoutSec : 150,
+        //isolate,
+        //timeoutSec : 60,
         queues : [
             //Queue3,
-            Queue2,
+            Queue1,
             //Queue3
         ],
         swarmConfig : {
@@ -65,8 +65,8 @@ const getEngine = (instanceId : string) : Pulsar => {
             // handler(selfUrl) {
             //     console.log(`[Pulsar] Process : SELF INVOKE FUNCTION EXECUTED.`)
             // },
-            // selfRestartIntervalSec : 10,
-            // selfInvocationIntervalSec : 5,
+            //selfRestartIntervalSec : 60,
+            //selfInvocationIntervalSec : 5,
             
             poolingIntervalMS : 500,
             

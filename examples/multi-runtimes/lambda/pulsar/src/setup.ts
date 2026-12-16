@@ -7,7 +7,7 @@ import { API_KEY, POSTGRESSQL_TCP, REDIS_TCP } from '../../../environment_vars';
 
 const Queue5 = createQueue({
     queue: "q_5",
-    type : "STANDER",
+    type : "STANDARD",
     concurrency: 1,
     cycleTickLimit : 10,
     maxJobsPerTick : 10_0000,
@@ -45,13 +45,12 @@ const instanceId = 'eu-central-1';
 const apiKey = API_KEY;
 
 const getEngine = (instanceId : string) : Pulsar => {
-    console.log(`engine get called`);
-
-    const engine =new Pulsar({
+    return new Pulsar({
         instanceId,
         apiKey,
         runtime : PulsarRuntime.SERVERLESS_VM,
         storage : unifiedStorage,
+        timeoutSec : 30,
         queues : [
             Queue5,
         ],
@@ -74,17 +73,13 @@ const getEngine = (instanceId : string) : Pulsar => {
             error : console.error,
             warn : console.warn,
             debug : console.debug,
-        },
-        onEvents : {
-            queueComplete : (ctx) => console.log(ctx.queue)
-        },
+        }
     })
-
-    return engine;
 }
 
 export const requestHandler = createPulsarRequestHandler({
     getEngine,
     instanceId,
     unifiedStorage,
+    apiKey
 })

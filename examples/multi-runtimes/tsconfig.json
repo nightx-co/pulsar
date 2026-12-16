@@ -3,6 +3,8 @@
         "target": "ESNext",
         "module": "ESNext",
         "moduleResolution": "bundler",
+        "rewriteRelativeImportExtensions" : true,
+        "allowImportingTsExtensions" : true,
         "baseUrl": ".",
         "paths": {
             "@/*": ["./*"],

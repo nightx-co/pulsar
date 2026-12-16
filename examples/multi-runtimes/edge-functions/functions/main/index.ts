@@ -41,6 +41,7 @@ serve(async (req: Request) => {
         const worker = await EdgeRuntime.userWorkers.create({
             servicePath,
             memoryLimitMb : 128,
+            workerTimeoutMs : 120_000, // 60s (60_000ms counts to 30s here)
             cpuTimeHardLimitMs : 2000, // 2000 DEFAUT,
             cpuTimeSoftLimitMs : 2000,// 2000 DEFAUT,
             importMapPath: '/home/deno/functions/import_map.json',

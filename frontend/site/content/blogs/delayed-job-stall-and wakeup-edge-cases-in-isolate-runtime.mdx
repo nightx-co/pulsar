@@ -37,7 +37,7 @@ While shutting down was the right decision, a critical gap occurred during `hand
 
 3. During cycle completion, the handler checked `if (metrics.delayedJobs > 0 && metrics.nextVisibleAt)` and logged that it was relying on the scheduler's future wakeup, then exited without scheduling a restart or self-invocation.
 
-4. Furthermore, `continuationScheduledForCurrentLock = true` was commented out in that branch, creating a mismatch between lock state and log output.
+4. Furthermore, the original branch set `continuationScheduledForCurrentLock = true`, so the mismatch came from the branch retaining the lock rather than from a commented out assignment.
 
 5. Once the isolate disconnected Postgres and Redis and exited, nothing in the system remained responsible for waking the engine when the delayed job became runnable.
 

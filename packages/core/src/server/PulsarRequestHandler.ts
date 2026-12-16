@@ -56,6 +56,10 @@ class PulsarRequestHandlerBuilder {
         const { url : rawUrl, method, body, headers } = await parseRequest(req);
 
         const url = new URL(rawUrl);
+        
+        if (url.pathname.endsWith("/validate_config")) {
+            return await this.handleReconcileConfiguration();
+        }
 
         const actionResponse = await this.queueActionHandler.tryHandle({
             pathname: url.pathname,
@@ -66,16 +70,18 @@ class PulsarRequestHandlerBuilder {
 
         if (actionResponse) return actionResponse;
 
-        if (url.pathname.endsWith("/validate_config") && method == "POST") {
-            return await this.handleReconcileConfiguration();
-        }
-
         return await this.handleEngineExecution(req);
     }
 
     private async handleReconcileConfiguration () : Promise<StandardResponse> {
         const engine = this.opts.getEngine(this.opts.instanceId);
-        return await engine.validateConfiguration();
+
+        try {
+            return await engine.validateConfiguration();
+        }
+        finally {
+            await engine.shutdown("SIGNAL");
+        }
     }
 
     /**
@@ -179,6 +185,8 @@ class PulsarRequestHandlerBuilder {
                     await this.opts.unifiedStorage.repository.clearWakeup(targetQueue);
                 }
 
+                engine.beginLifecycle();
+
                 if (isEventDriven && targetQueue) {
                     await engine.triggerQueue(targetQueue);
                 }
@@ -192,6 +200,7 @@ class PulsarRequestHandlerBuilder {
                 }
             }
             catch (err) {
+                engine.releaseLifecycle();
                 if (this.onErrorHook) {
                     const customErrResponse = this.onErrorHook(err);
                     if (customErrResponse) {
@@ -205,7 +214,8 @@ class PulsarRequestHandlerBuilder {
             }
             finally {
                 await engine.awaitPendingShutdown();
-            }   
+                console.log(`[Handler] lifecycle finished, returning response`);
+            }
         }
         catch (error) {
             console.error("[PulsarRequestHandlerBuilder] engine execution failed:", error instanceof Error ? error.stack : error);

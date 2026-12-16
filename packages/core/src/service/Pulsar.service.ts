@@ -10,6 +10,7 @@ import type { TimingProfile, TimingProfileType } from "../static/TimingProfile.t
 
 import type { EngineQueuesConfig } from "../types/queue.types.ts";
 import type { IRuntimeExecutionContext } from "../runtimes/runtimeTypes.ts";
+import { withTimeout } from "../helpers/withTimeout.ts";
 
 export type ShutdownSource = 'CYCLE' | 'SIGNAL';
 export type SpawnerAlgorithm = "ROUND_ROBIN" | "LEAST_CONNECTIONS" | "CBS";
@@ -32,6 +33,9 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
     private shutdownPromise : Promise<void> | null = null;
     private gracefulShutdownPromise : Promise<void> | null = null;
     private shuttingDown = false;
+
+    private lifecyclePromise : Promise<void> | null = null;
+    private resolveLifecycle : (() => void) | null = null;
 
     private runtimeTimeExceededInvoked : boolean = false;
     private activeQueues = new Set<EngineQueuesConfig>();
@@ -120,8 +124,25 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         return await this.tickController.runTick(queueConfig);
     }
 
+    public beginLifecycle() {
+        if (!this.runtimeStrategy.shouldShutdownOnCycleComplete) return;
+        if (this.resolveLifecycle) return;
+    
+        this.shutdownPromise = null;
+        this.lifecyclePromise = new Promise<void>((resolve) => {
+            this.resolveLifecycle = resolve;
+        });
+    }
+
+    public releaseLifecycle() {
+        const resolve = this.resolveLifecycle;
+        this.resolveLifecycle = null;
+        resolve?.();
+    }    
+
     public async shutdown (source : ShutdownSource = 'CYCLE') {
-        this.shutdownPromise ??= this.doShutdown(source);
+        //this.shutdownPromise ??= this.doShutdown(source);
+        this.shutdownPromise ??= this.doShutdown(source).finally(() => this.releaseLifecycle());
         return this.shutdownPromise;
     }
 
@@ -139,12 +160,15 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         if (source === 'CYCLE') {
             continuationScheduled = await this.runtimeStrategy.handleCycleCompletion(this.executionContext);
         }
+        
+        this.clock.stopRemainingTimeWatchdog();
+        await this.tickController.shutdown();
+        await withTimeout(this.runtimeStrategy.purgeTimersAndAwaitPromises(), 3000, 'scheduler callbacks', this.logger);
 
         // deadRun decides whether a continuation is being scheduled for THIS
         // lock's queue(s). If yes, the lock must stay held under this instanceId
         // until the continuation lands and renews it — releasing now would open
         // a window for an unrelated request to win the lock first.
-
         if (!continuationScheduled) {
             await this.releaseExecutionLock(this.lockKey, this.currentExecutionId);
         }
@@ -252,8 +276,10 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
     }
     
     public async awaitPendingShutdown() {
+        if (this.lifecyclePromise) await this.lifecyclePromise;
         await PulsarEventBus.drain();
         if (this.shutdownPromise) await this.shutdownPromise;
+        this.lifecyclePromise = null;
     }
 
     public async deleteScheduledRestart(queue : string | '__GLOBAL__') {

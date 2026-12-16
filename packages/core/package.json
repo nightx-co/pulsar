@@ -1,6 +1,6 @@
 {
 	"name": "@nightx.co/pulsar",
-	"version": "1.0.29",
+	"version": "1.0.33",
 	"license": "Apache-2.0",
 	"homepage": "https://pulsar-engine.vercel.app",
 	"repository": {
@@ -12,6 +12,26 @@
 	"module": "index.ts",
 	"types": "./dist/index.d.ts",
 	"private": false,
+	"keywords": [
+		"messaging-queue",
+		"message-queue",
+		"orchestration",
+		"orchestration-engine",
+		"poller",
+		"polling",
+		"job-queue",
+		"background-jobs",
+		"worker",
+		"pgmq",
+		"postgres",
+		"postgresql",
+		"supabase",
+		"serverless",
+		"edge",
+		"v8-isolates",
+		"bun",
+		"typescript"
+	],
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
@@ -64,7 +84,12 @@
 		"@types/bun": "latest"
 	},
 	"peerDependencies": {
-		"typescript": "^5"
+		"typescript": "^5 || ^6 || ^7"
+	},
+	"peerDependenciesMeta": {
+		"typescript": {
+			"optional": true
+		}
 	},
 	"dependencies": {
 		"@msgpack/msgpack": "^3.1.3",

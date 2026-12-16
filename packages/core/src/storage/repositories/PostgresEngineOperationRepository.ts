@@ -2,6 +2,7 @@ import postgres from "postgres";
 import { PostgresDriver } from "../drivers/PostgresDriver.ts";
 import { computeConfigDelta } from "../../helpers/computeConfigDelta.ts";
 import { LoggerService, type ILogger } from "../../subsys/LoggerService.ts";
+import { normalizeQueueName } from "@package/src/helpers/util.ts";
 
 import { PulsarRuntime } from "../../types/runtime.types.ts";
 import { EventTriggerStrategy } from "../../types/eventTriggerStrategry.types.ts";
@@ -190,6 +191,9 @@ export class PostgresEngineOperationRepository implements IPulsarPostgresEngineO
         const oldEdQueues = new Map((oldCfg?.queues || []).filter(q => q.pooler === EVENT_DRIVEN_POOLER).map(q => [q.queue, q.pooler]));
         const newEdQueues = new Map(newCfg.queues.filter(q => q.pooler === EVENT_DRIVEN_POOLER).map(q => [q.queue, q.pooler]));
 
+        const qi = (s: string) => `"${s.replace(/"/g, '""')}"`;
+        const ql = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
         if(newCfg.runtime === PulsarRuntime['PERSISTENT']) {
             const triggerStrategy = newCfg.event_trigger_strategy;
 
@@ -197,8 +201,8 @@ export class PostgresEngineOperationRepository implements IPulsarPostgresEngineO
                 const edpQueues = newCfg.queues.filter(q => q.pooler === "event-driven-pooler");
 
                 for (const { queue } of edpQueues) {
-                    const triggerName = `pulsar_edp_trigger_${queue}_on_pgmq`;
-                    const tableName = `pgmq.q_${queue}`;
+                    const triggerName = `pulsar_edp_trigger_${normalizeQueueName(queue)}_on_pgmq`;
+                    const tableName = `pgmq.${qi(`q_${queue}`)}`;
 
                     this.logger.log(`[Configuration] : Dropping trigger ${triggerName} on ${tableName} due to runtime config changes`);
 
@@ -209,16 +213,16 @@ export class PostgresEngineOperationRepository implements IPulsarPostgresEngineO
 
         for (const [queueName] of oldEdQueues.entries()) {
             if (!newEdQueues.has(queueName)) {
-                const triggerName = `pulsar_edp_trigger_${queueName}_on_pgmq`;
-                const tableName = `pgmq.q_${queueName}`;
+                const triggerName = `pulsar_edp_trigger_${normalizeQueueName(queueName)}_on_pgmq`;
+                const tableName = `pgmq."q_${queueName}"`;
                 
                 await sql.unsafe(`DROP TRIGGER IF EXISTS ${triggerName} ON ${tableName};`);
             }
         }
 
         for (const [queueName] of newEdQueues.entries()) {
-            const triggerName = `pulsar_edp_trigger_${queueName}_on_pgmq`;
-            const tableName = `pgmq.q_${queueName}`;
+            const triggerName = `pulsar_edp_trigger_${normalizeQueueName(queueName)}_on_pgmq`;
+            const tableName = `pgmq."q_${queueName}"`;
 
             await sql.unsafe(`DROP TRIGGER IF EXISTS ${triggerName} ON ${tableName};`);
 

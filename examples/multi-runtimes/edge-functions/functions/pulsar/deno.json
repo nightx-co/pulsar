@@ -1,0 +1,14 @@
+{
+    "imports": {
+        "@nightx.co/pulsar": "../.local-sdk/core/dist/index.js",
+        "@nightx.co/pulsar/storage": "../.local-sdk/core/dist/storage/index.js",
+        "@nightx.co/pulsar/server": "../.local-sdk/core/dist/server/index.js",
+        "@nightx.co/pulsar/integrations": "../.local-sdk/core/dist/integrations/index.js",
+        "postgres": "npm:postgres@^3.4.9",
+        "ioredis": "npm:ioredis@^6.0.0",
+        "js-sha256": "npm:js-sha256@^1.0.0",
+        "crossws": "https://esm.sh/crossws@0.4.17?deps=srvx@1.0.8",
+        "crossws/server": "https://esm.sh/crossws@0.4.17/server?deps=srvx@1.0.8",
+        "srvx": "https://esm.sh/srvx@1.0.8"
+    }
+}

@@ -99,51 +99,53 @@ export class IsolateRuntime extends PulsarRuntimeCore {
                 this.logger.log(`[Scheduler] : Next tick scheduled in ${(upcomingTimeMs / 1000).toFixed(2)}s`);
                 return this.deferredTickEvaluator.evaluateUpcomingDelayedNext(upcomingTimeMs, queue)
             },
-            onFutureSchedule : async (nextVisibleAt) => {
-                /*
-                    `inTheFutureSeconds` DOES NOT CALCULATE REMAINING ISOLATE TIME FOR THE FUTURE CALL. THIS COULD INTRODUCE AN EDGE CASE WHERE THE
-                    CURRENT ISOLATE HAS 40 SECONDS REMAINING AND `inTheFutureSeconds` IS 39 SECONDS. WHEN THE FUTURE REQUEST ARRIVES, IF IT HAPPENS
-                    TO LAND ON THE SAME ISOLATE, IT MAY FAIL AND THE ENGINE COULD STALL UNTIL THE NEXT RESTART OR EVENT. WHILE THE LIKELIHOOD IN A
-                    PRODUCTION EDGE ENVIRONMENT IS QUITE LOW, EDGE CASES LIKE THIS WILL BE TREATED WITH GREATER PRIORITY IN THE FUTURE.
-                */
+            onFutureSchedule : (nextVisibleAt) => {
+                this.trackPromiseCallback(async () => {
+                    /*
+                        `inTheFutureSeconds` DOES NOT CALCULATE REMAINING ISOLATE TIME FOR THE FUTURE CALL. THIS COULD INTRODUCE AN EDGE CASE WHERE THE
+                        CURRENT ISOLATE HAS 40 SECONDS REMAINING AND `inTheFutureSeconds` IS 39 SECONDS. WHEN THE FUTURE REQUEST ARRIVES, IF IT HAPPENS
+                        TO LAND ON THE SAME ISOLATE, IT MAY FAIL AND THE ENGINE COULD STALL UNTIL THE NEXT RESTART OR EVENT. WHILE THE LIKELIHOOD IN A
+                        PRODUCTION EDGE ENVIRONMENT IS QUITE LOW, EDGE CASES LIKE THIS WILL BE TREATED WITH GREATER PRIORITY IN THE FUTURE.
+                    */
 
-                const targetMs = nextVisibleAt + 1000;
-                const waitMs = Math.max(0, targetMs - Date.now());
-                const inTheFutureSeconds = Math.ceil(waitMs / 1000);
-            
-                const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000);
+                    const targetMs = nextVisibleAt + 1000;
+                    const waitMs = Math.max(0, targetMs - Date.now());
+                    const inTheFutureSeconds = Math.ceil(waitMs / 1000);
                 
-                this.logger.log(`[Scheduler] : claimWakeup(${queue}) target=${targetMs} claimed=${claimed}`);
-            
-                if (!claimed) {
-                    this.logger.log(`[Scheduler] : Wakeup already pending for ${queue} at or before target. Skipping.`);
-                }
+                    const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000);
+                    
+                    this.logger.log(`[Scheduler] : claimWakeup(${queue}) target=${targetMs} claimed=${claimed}`);
+                
+                    if (!claimed) {
+                        this.logger.log(`[Scheduler] : Wakeup already pending for ${queue} at or before target. Skipping.`);
+                    }
 
-                else {
-                    this.logger.log(`[Scheduler] : Scheduled tick execution request`, `${inTheFutureSeconds.toFixed(2)}s`);
-            
-                    const continuationOwnerId = ctx.currentExecutionId;
-                    const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
-            
-                    try {
-                        await this.triggerSelfInvocation({
-                            continuationOwnerId,
-                            isEdpLock,
-                            isIdpLock,
-                            pooler,
-                            queue,
-                            delaySec : inTheFutureSeconds,
-                            targetEdpQueue : targetEdpQueue,
-                            isWakeUp : true
-                        })
+                    else {
+                        this.logger.log(`[Scheduler] : Scheduled tick execution request`, `${inTheFutureSeconds.toFixed(2)}s`);
+                
+                        const continuationOwnerId = ctx.currentExecutionId;
+                        const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
+                
+                        try {
+                            await this.triggerSelfInvocation({
+                                continuationOwnerId,
+                                isEdpLock,
+                                isIdpLock,
+                                pooler,
+                                queue,
+                                delaySec : inTheFutureSeconds,
+                                targetEdpQueue : targetEdpQueue,
+                                isWakeUp : true
+                            })
+                        }
+                        catch (err) {
+                            await this.storage.repository.clearWakeup(queue);
+                            throw err;
+                        }
                     }
-                    catch (err) {
-                        await this.storage.repository.clearWakeup(queue);
-                        throw err;
-                    }
-                }
-            
-                PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+                
+                    PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+                })
             },
         })
         
@@ -347,9 +349,10 @@ export class IsolateRuntime extends PulsarRuntimeCore {
         }
     }
 
-    public override clearDeferredTimers(queue : string) {
+    public override async purgeTimersAndAwaitPromises(queue : string) {
         this.deferredTickEvaluator.stopRuntimeWatchdog();
         queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
+        await this.resolvePromiseCallbacks();
     }
 
     private parseLockKey(currentLockKey? : string) {

@@ -1,0 +1,6 @@
+{
+    "dependencies": {
+        "crossws": "0.4.17",
+        "srvx": "1.0.8"
+    }
+}

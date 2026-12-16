@@ -94,44 +94,46 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
                 this.logger.log(`[Scheduler] : Next tick scheduled in ${(upcomingTimeMs / 1000).toFixed(2)}s`);
                 return this.deferredTickEvaluator.evaluateUpcomingDelayedNext(upcomingTimeMs, queue)
             },
-            onFutureSchedule : async (nextVisibleAt) => {
-                const targetMs = nextVisibleAt + 1000;
-                const waitMs = Math.max(0, targetMs - Date.now());
-                const inTheFutureSeconds = Math.ceil(waitMs / 1000);
+            onFutureSchedule : (nextVisibleAt) => {
+                this.trackPromiseCallback(async () => {
+                    const targetMs = nextVisibleAt + 1000;
+                    const waitMs = Math.max(0, targetMs - Date.now());
+                    const inTheFutureSeconds = Math.ceil(waitMs / 1000);
 
-                const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000);
+                    const claimed = await this.storage.repository.claimWakeup(queue, targetMs, waitMs + 10000);
+                    
+                    this.logger.log(`[Scheduler] : claimWakeup(${queue}) target=${targetMs} claimed=${claimed}`);
                 
-                this.logger.log(`[Scheduler] : claimWakeup(${queue}) target=${targetMs} claimed=${claimed}`);
-            
-                if (!claimed) {
-                    this.logger.log(`[Scheduler] : Wakeup already pending for ${queue} at or before target. Skipping.`);
-                }
-
-                else {
-                    this.logger.log(`[Scheduler] : Scheduled tick execution request`, `${inTheFutureSeconds.toFixed(2)}s`);
-            
-                    const continuationOwnerId = ctx.currentExecutionId;
-                    const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
-            
-                    try {
-                        await this.triggerSelfInvocation({
-                            continuationOwnerId,
-                            isEdpLock,
-                            isIdpLock,
-                            pooler,
-                            queue,
-                            delaySec : inTheFutureSeconds,
-                            targetEdpQueue : targetEdpQueue,
-                            isWakeUp : true
-                        })
+                    if (!claimed) {
+                        this.logger.log(`[Scheduler] : Wakeup already pending for ${queue} at or before target. Skipping.`);
                     }
-                    catch (err) {
-                        await this.storage.repository.clearWakeup(queue);
-                        throw err;
-                    }
-                }
 
-                PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+                    else {
+                        this.logger.log(`[Scheduler] : Scheduled tick execution request`, `${inTheFutureSeconds.toFixed(2)}s`);
+                
+                        const continuationOwnerId = ctx.currentExecutionId;
+                        const { isEdpLock, isIdpLock, targetEdpQueue } = this.parseLockKey(ctx.lockKey);
+                
+                        try {
+                            await this.triggerSelfInvocation({
+                                continuationOwnerId,
+                                isEdpLock,
+                                isIdpLock,
+                                pooler,
+                                queue,
+                                delaySec : inTheFutureSeconds,
+                                targetEdpQueue : targetEdpQueue,
+                                isWakeUp : true
+                            })
+                        }
+                        catch (err) {
+                            await this.storage.repository.clearWakeup(queue);
+                            throw err;
+                        }
+                    }
+
+                    PulsarEventBus.emit("tick:cycle-completed", { queue, cycles: 1 });
+                })
             }
         })
     }
@@ -277,9 +279,10 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
         }
     }
 
-    public override clearDeferredTimers(queue : string) {
+    public override async purgeTimersAndAwaitPromises(queue : string) {
         this.deferredTickEvaluator.stopRuntimeWatchdog();
         queue ? this.deferredTickEvaluator.clearTimer(queue) : this.deferredTickEvaluator.clearAllTimers();
+        await this.resolvePromiseCallbacks();
     }
 
     public override async handleRestart(_ctx: IRuntimeExecutionContext) {};

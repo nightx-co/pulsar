@@ -53,14 +53,13 @@ Redis is optional. However, adding Redis can improve throughput and reduce datab
 ```typescript
 const cacheStorage = new RedisDriver({
     protocol: "http", // Must use HTTP for serverless and edge runtimes
-    connectionString: "your_redis_url", // HTTP endpoint
+    url: "your_redis_url", // HTTP endpoint
     token: "your_token",
 });
 
 const postgresDriver = new PostgresDriver({
-    connectionString:
-        "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
-    connectionProtocol: "transcational", // Never use TCP on serverless and edge runtimes
+    connectionString: "postgresql://postgres:password@host.docker.internal:5432/postgres", // Must use a pooler connection string to avoid exhausting database connections
+    connectionProtocol: "transactional", // Never use TCP on serverless and edge runtimes
 });
 
 const unifiedStorage = new PulsarUnifiedStorage({
@@ -91,10 +90,10 @@ Next, define the following three variables.
 // self-invocation process. This may lead to restarts
 // and cause delays.
 //
-// For edge runtimes, MAX_ISOLATE_LIFESPAN_MS must match
+// For edge runtimes, MAX_ISOLATE_LIFESPAN_SEC must match
 // the wall-clock time provided by the runtime.
 
-const MAX_ISOLATE_LIFESPAN_SEC = 149;
+const MAX_ISOLATE_LIFESPAN_SEC = 150;
 
 // Instance ID for this Pulsar instance.
 //
@@ -118,7 +117,7 @@ Define the `IsolateInstance` outside your request handler.
 
 This creates an isolate instance whose variables and data remain the same across requests handled by the same isolate. Subsequent Pulsar invocations can use this instance to track the remaining time and operational overhead.
 
-The `IsolateInstance` must be initialized outside the handler function.
+The `IsolateInstance` must be initialized outside the handler function (at the module scope/ after imports).
 
 ```typescript
 const isolate = new IsolateInstance(MAX_ISOLATE_LIFESPAN_SEC);
@@ -131,7 +130,7 @@ Create a new file named `queue.ts` and define your queue.
 ```typescript
 export const orderQueue = createQueue({
     queue: "order_queue",
-    type: "STANDER",
+    type: "STANDARD",
     concurrency: 1,
     cycleTickLimit: 10, // Keep it at 5–10 maximum when using multiple queues
     maxJobsPerTick: 10_0000,
@@ -143,10 +142,8 @@ export const orderQueue = createQueue({
 
     stateTransitionPolicy: {
         enabled: true,
-        idleTimingProfile: "ULTRA_EFFICIENT",
+        idleTimingProfile: "RELAXED", // BALANCED
     }, // Recommended for serverless runtimes and resource-constrained environments
-
-    deadLetterQueue: "dlq_q_1", // Future patch
 
     consumer: {
         type: "http",
@@ -170,8 +167,6 @@ For Supabase Edge Functions, use the Authorization header with your Supabase Ano
 For more information about configuring asynchronous Lambda invocation through API Gateway, refer to the following documentation:
 
 - [Configure Lambda asynchronous invocation in the API Gateway console](https://docs.aws.amazon.com/apigateway/latest/developerguide/set-up-lambda-integration-async.html)
-
-
 - [Setting Up a Consumer in Serverless and Edge Runtimes](./deployment/persistent-runtime.mdx)
 
 ### Create the Engine
@@ -184,9 +179,7 @@ The engine must be wrapped inside a wrapper function. The same applies to server
 
 ```typescript
 const getEngine = (instanceId: string): Pulsar => {
-    console.log(`engine get called`);
-
-    const engine = new Pulsar({
+    return new Pulsar({
         instanceId, // Required
         apiKey, // Required
         runtime: PulsarRuntime.V8_ISOLATE, // Required
@@ -258,19 +251,8 @@ const getEngine = (instanceId: string): Pulsar => {
             error: console.error,
             warn: console.warn,
             debug: console.debug,
-        },
-
-        // Optional interval events.
-        //
-        // These include events such as restarts, executed ticks,
-        // and when all jobs in a queue have been processed.
-
-        onEvents: {
-            queueComplete: (ctx) => console.log(ctx.queue),
-        },
-    });
-
-    return engine; // Finally, return the engine
+        }
+    })
 };
 ```
 
@@ -284,6 +266,7 @@ export const requestHandler = createPulsarRequestHandler({
     instanceId, // Required
     unifiedStorage, // Required
     isolate, // Required for V8 isolate runtimes
+    apiKey
 });
 ```
 
@@ -303,9 +286,6 @@ Deno.serve(async (req: Request) => {
 
     const handlerPromise = requestHandler.handle(req);
     EdgeRuntime.waitUntil(handlerPromise);
-    
-    // OR
-    const { message, status } = await handlerPromise;
 
     return new Response(JSON.stringify({ message }), {
         headers: {

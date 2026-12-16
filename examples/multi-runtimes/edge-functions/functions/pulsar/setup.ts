@@ -1,15 +1,15 @@
-import { Queue5 } from "./Queues.ts";
+// deno-lint-ignore-file no-sloppy-imports
 
-import { IsolateInstance, Pulsar, PulsarRuntime } from "npm:@nightx.co/pulsar@latest";
-import { RedisDriver, PostgresDriver, PulsarUnifiedStorage } from "npm:@nightx.co/pulsar@latest/storage";
-import { createPulsarRequestHandler } from "npm:@nightx.co/pulsar@latest/server";
-import { PulsarLoggerIntegrations, PulsarEventsIntegrations } from "npm:@nightx.co/pulsar@latest/integrations";
+import { pdfGenerateQueue, Queue2 } from "./Queues.ts";
 
-const MAX_ISOLATE_LIFESPAN_MS = 180_000;
+import { IsolateInstance, Pulsar, PulsarRuntime } from "@nightx.co/pulsar";
+import { RedisDriver, PostgresDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
+import { PulsarLoggerIntegrations, PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
+import { createPulsarRequestHandler } from "@nightx.co/pulsar/server";
 
 const cacheStorage = new RedisDriver({
-    protocol : "tcp",
     connectionString : "host.docker.internal:6379",
+    protocol : "tcp",
 })
 
 const postgresDriver = new PostgresDriver({
@@ -20,25 +20,25 @@ const postgresDriver = new PostgresDriver({
 const unifiedStorage = new PulsarUnifiedStorage({
     cache : cacheStorage,
     db : postgresDriver,
-    strategy : "REDIS_CACHE",
+    strategy : "AUTO",
 })
 
-const instanceId = 'eu-central-1';
-const apiKey = "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx";
+const instanceId = 'local-edge-runtime-1';
+const apiKey = "MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx"; // Non-confidential
 
-const isolate = new IsolateInstance(MAX_ISOLATE_LIFESPAN_MS);
+const isolate = new IsolateInstance(60);
 
 const getEngine = (instanceId : string) : Pulsar => {
     console.log(`engine get called`);
-
-    const engine =new Pulsar({
+    return new Pulsar({
         instanceId,
         apiKey,
         runtime : PulsarRuntime.V8_ISOLATE,
         storage : unifiedStorage,
         isolate : isolate,
         queues : [
-            Queue5,
+            //Queue1,
+            pdfGenerateQueue
         ],
         swarmConfig : {
             maxGlobalConcurrency : 100,
@@ -54,23 +54,14 @@ const getEngine = (instanceId : string) : Pulsar => {
             tickConcurrency : "sequential"
         },
         integrations : [PulsarLoggerIntegrations, PulsarEventsIntegrations],
-        logger : {
-            log : console.log,
-            error : console.error,
-            warn : console.warn,
-            debug : console.debug,
-        },
-        onEvents : {
-            queueComplete : (ctx) => console.log(ctx.queue)
-        },
+        logger : console
     })
-
-    return engine;
 }
 
 export const requestHandler = createPulsarRequestHandler({
     getEngine,
     instanceId,
     unifiedStorage,
-    isolate
+    isolate,
+    apiKey
 })
