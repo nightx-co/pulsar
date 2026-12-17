@@ -16,8 +16,8 @@ export type ShutdownSource = 'CYCLE' | 'SIGNAL';
 export type SpawnerAlgorithm = "ROUND_ROBIN" | "LEAST_CONNECTIONS" | "CBS";
 
 /**
- * Main orchestrator engine for Pulsar responsible for managing queue execution loops,
- * dynamic scheduling, non-blocking worker dispatching, telemetry collection,
+ * Main orchestrator engine for Pulsar across V8 isolates, serverless functions, and persistent runtimes.
+ * Coordinates queue execution, timing profiles, runtime strategies, lifecycle gating, and graceful shutdown.
 */
 export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends PulsarCore {
 
@@ -94,6 +94,18 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         this.tickController.initializeState();
         this.configureQueueProfiles();
         await this.runtimeStrategy.onStart(this.executionContext);
+
+        /*
+            IF NOTHING STARTED A SHUTDOWN AND THERE ARE NO ACTIVE QUEUES LEFT, RELEASE THE
+            LIFECYCLE GATE NOW SO awaitPendingShutdown() DOES NOT SIT STUCK WAITING ON A
+            shutdown() THAT WILL NEVER RUN, LIKE A NO OP STARTUP OR A PATH THAT FINISHES
+            WITHOUT TRIGGERING CYCLE SHUTDOWN.
+
+            IN THE FUTURE THIS EDGE CASE MIGHT BE HANDLED BETTER AND THIS PART WILL BE REMOVED.
+        */
+        if (!this.shutdownPromise && this.activeQueues.size === 0) {
+            this.releaseLifecycle();
+        }
     }
 
     public async triggerQueue(queue : string) {
@@ -138,7 +150,7 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         const resolve = this.resolveLifecycle;
         this.resolveLifecycle = null;
         resolve?.();
-    }    
+    }
 
     public async shutdown (source : ShutdownSource = 'CYCLE') {
         //this.shutdownPromise ??= this.doShutdown(source);
@@ -163,7 +175,7 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         
         this.clock.stopRemainingTimeWatchdog();
         await this.tickController.shutdown();
-        await withTimeout(this.runtimeStrategy.purgeTimersAndAwaitPromises(), 3000, 'scheduler callbacks', this.logger);
+        await withTimeout(this.runtimeStrategy.purgeTimersAndAwaitPromises(), 3000, 'scheduler callbacks', this.logger, "Shutdown");
 
         // deadRun decides whether a continuation is being scheduled for THIS
         // lock's queue(s). If yes, the lock must stay held under this instanceId

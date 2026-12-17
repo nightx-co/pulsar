@@ -178,7 +178,7 @@ export class TickController {
 
         if (this.inFlightTicks.size > 0) {
             const pendingTicks = Array.from(this.inFlightTicks);
-            await withTimeout(Promise.allSettled(pendingTicks), drainTimeoutMs, `${pendingTicks.length} in-flight tick(s)`, this.logger);
+            await withTimeout(Promise.allSettled(pendingTicks), drainTimeoutMs, `${pendingTicks.length} in-flight tick(s)`, this.logger, "TickController");
         }
 
         for (const [queue] of this.tickState.entries()) {

@@ -106,6 +106,10 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
         await this.storage.connect();
     }
 
+    public async disconnect() {
+        await this.storage.disconnect();
+    }
+
     private async onMessage(event : MessageEvent) {
         try {
             const rawData = event.data;

@@ -57,7 +57,7 @@ class PulsarRequestHandlerBuilder {
 
         const url = new URL(rawUrl);
         
-        if (url.pathname.endsWith("/validate_config")) {
+        if (url.pathname.endsWith("/validate_config") && method == "POST") {
             return await this.handleReconcileConfiguration();
         }
 

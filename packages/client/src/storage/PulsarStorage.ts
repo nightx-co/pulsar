@@ -40,6 +40,7 @@ export class PulsarUnifiedStorage {
 
     public readonly strategy : StorageStrategy;
     private isConnected : boolean = false;
+    private isDisconnected : boolean = false;
 
     constructor(options : PulsarStorageOptions) {
         this.logger = new LoggerService();
@@ -99,7 +100,10 @@ export class PulsarUnifiedStorage {
     }
 
     public async disconnect() {
+        if(this.isDisconnected) return;
+
         this.isConnected = false;
+        this.isDisconnected = true;
 
         const tasks : Promise<void>[] = [];
         if (this.cache) tasks.push(this.cache.disconnect());
