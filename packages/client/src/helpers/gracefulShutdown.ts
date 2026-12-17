@@ -4,21 +4,22 @@ type RuntimeName = 'bun' | 'deno' | 'node' | 'unknown';
 
 type DenoGlobal = {
     addSignalListener(
-        signal : 'SIGINT' | 'SIGTERM' | 'SIGBREAK',
+        signal: 'SIGINT' | 'SIGTERM' | 'SIGBREAK',
         handler: () => void,
-    ) : void;
-
-    exit(code? : number): never;
+    ): void;
+    exit(code?: number): never;
 }
 
-type BunGlobal = {};
+type BunGlobal = Record<string, unknown>;
 
 type ProcessGlobal = {
-    versions? : {
-        node? : string;
+    versions?: {
+        node?: string;
+        bun?: string;
     };
-    exit(code? : number): never;
-    once(signal : 'SIGINT' | 'SIGTERM', listener: () => void) : unknown;
+    exit(code?: number): never;
+    once(signal: 'SIGINT' | 'SIGTERM' | 'SIGBREAK', listener: () => void): unknown;
+    on(signal: 'SIGINT' | 'SIGTERM' | 'SIGBREAK', listener: () => void): unknown;
 }
 
 type GlobalScope = {
@@ -27,14 +28,14 @@ type GlobalScope = {
     process?: ProcessGlobal;
 }
 
-function getRuntime() : RuntimeName {
+function getRuntime(): RuntimeName {
     const globalScope = globalThis as GlobalScope;
 
     if (globalScope.Deno) {
         return 'deno';
     }
 
-    if (globalScope.Bun) {
+    if (globalScope.Bun || globalScope.process?.versions?.bun) {
         return 'bun';
     }
 
@@ -45,7 +46,7 @@ function getRuntime() : RuntimeName {
     return 'unknown';
 }
 
-function terminateProcess(code : number, runtime : RuntimeName) : never {
+function terminateProcess(code: number, runtime: RuntimeName): never {
     const globalScope = globalThis as GlobalScope;
 
     if (runtime === 'deno' && globalScope.Deno) {
@@ -59,27 +60,53 @@ function terminateProcess(code : number, runtime : RuntimeName) : never {
     throw new Error(`Unable to terminate process with exit code ${code}: no runtime exit handler available.`);
 }
 
-export function shutdownListener(worker : Worker) : void {
+/**
+ * Registers OS signal listeners (`SIGINT`, `SIGTERM`, `SIGBREAK`) for graceful shutdown.
+ *
+ * Intended only for persistent, long-running server/daemon runtimes (such as a Node.js VPS,
+ * container or long-lived worker process) rather than short lived or serverless invocations.
+ * Only supports `Worker` instances `HttpWorker` is not supported.
+ */
+export function shutdownListener(worker: Worker): void {
     const runtime = getRuntime();
-    let started = false;
+    let isShuttingDown = false;
 
-    const shutdown = async (reason : string) : Promise<void> => {
-        if (started) {
+    const log = (msg: string) => {
+        if (worker.options?.logger) {
+            worker.options.logger.log(msg);
+        }
+        else {
+            console.log(msg);
+        }
+    }
+
+    const logError = (msg: string, err?: unknown) => {
+        if (worker.options?.logger?.error) {
+            worker.options.logger.error(msg, err);
+        }
+        else {
+            console.error(msg, err);
+        }
+    }
+
+    const shutdown = async (reason: 'SIGINT' | 'SIGTERM' | 'SIGBREAK'): Promise<void> => {
+        if (isShuttingDown) {
             return;
         }
+        isShuttingDown = true;
 
-        started = true;
-
-        worker.options?.logger?.log?.(`[Shutdown]: Received ${reason}. Shutting down...`);
+        log(`Received ${reason}. Starting graceful shutdown...`);
 
         try {
-            await worker.disconnect();
+            await new Promise<void>((resolve) => {
+                Promise.resolve(worker.disconnect()).finally(() => resolve());
+            });
 
-            worker.options?.logger?.log?.('[Shutdown]: Graceful shutdown completed. Exiting...');
+            log('Database and cache connections closed.');
             terminateProcess(0, runtime);
         }
         catch (error) {
-            worker.options?.logger?.error?.('[Shutdown]: Graceful shutdown failed', error);
+            logError('Error during graceful shutdown:', error);
             terminateProcess(1, runtime);
         }
     }
@@ -87,24 +114,16 @@ export function shutdownListener(worker : Worker) : void {
     if (runtime === 'deno') {
         const deno = (globalThis as GlobalScope).Deno;
 
-        deno?.addSignalListener('SIGINT', () => {
-            void shutdown('SIGINT');
-        })
-
-        deno?.addSignalListener('SIGTERM', () => {
-            void shutdown('SIGTERM');
-        })
+        deno?.addSignalListener('SIGINT', () => void shutdown('SIGINT'));
+        deno?.addSignalListener('SIGTERM', () => void shutdown('SIGTERM'));
+        deno?.addSignalListener('SIGBREAK', () => void shutdown('SIGBREAK'));
 
         return;
     }
 
     const nodeProcess = (globalThis as GlobalScope).process;
 
-    nodeProcess?.once('SIGINT', () => {
-        void shutdown('SIGINT');
-    })
-
-    nodeProcess?.once('SIGTERM', () => {
-        void shutdown('SIGTERM');
-    })
+    nodeProcess?.on('SIGTERM', () => void shutdown('SIGTERM'));
+    nodeProcess?.on('SIGINT', () => void shutdown('SIGINT'));
+    nodeProcess?.on('SIGBREAK', () => void shutdown('SIGBREAK'));
 }

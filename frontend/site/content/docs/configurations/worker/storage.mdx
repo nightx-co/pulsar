@@ -1,0 +1,42 @@
+---
+title: Storage Configuration
+description: Configure PostgresDriver, RedisDriver and PulsarUnifiedStorage for Pulsar consumers.
+---
+
+Storage backed consumers in `@nightx.co/pulsar-client` use `PostgresDriver`, an optional `RedisDriver`, and `PulsarUnifiedStorage` to coordinate and acknowledge jobs.
+
+## Drivers and Unified Storage
+
+- **`PostgresDriver`**: Configures PostgreSQL connectivity via `connectionString` and `connectionProtocol`.
+- **`RedisDriver`**: Optional caching/storage layer configured with `protocol` and `connectionString`. Include it when the Pulsar engine uses Redis alongside PostgreSQL.
+- **`PulsarUnifiedStorage`**: Combines `db`, optional `cache`, and `strategy` (such as `"AUTO"`) into the storage instance passed to storage-backed workers.
+
+```typescript
+import {
+    PostgresDriver,
+    RedisDriver,
+    PulsarUnifiedStorage,
+} from "@nightx.co/pulsar-client";
+
+const postgresDriver = new PostgresDriver({
+    connectionString: process.env.POSTGRES_CONNECTION_URL!,
+    connectionProtocol: "tcp",
+})
+
+const cacheStorage = new RedisDriver({
+    protocol: "tcp",
+    connectionString: process.env.REDIS_URL!,
+})
+
+const unifiedStorage = new PulsarUnifiedStorage({
+    cache: cacheStorage,
+    db: postgresDriver,
+    strategy: "AUTO",
+})
+
+```
+
+## Engine Matching & Runtime Protocols
+
+* **Match the Pulsar engine**: Keep your storage drivers and configuration aligned with the Pulsar engine. Mismatches can cause failed acknowledgements and stalled job processing.
+* **Runtime protocol differences**: Even if the Pulsar instance runs in a persistent runtime, workers deployed in serverless or edge environments can use HTTP/REST based connection protocols rather than `tcp` where supported by your deployment setup.

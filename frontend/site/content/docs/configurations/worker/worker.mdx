@@ -1,0 +1,69 @@
+---
+title: Worker (WebSocket)
+description: Persistent runtime consumer using WebSocket connections and shutdown handling.
+---
+
+`Worker` is the WebSocket based consumer for persistent runtimes such as Node.js applications, VPS deployments, and long-running background processes.
+
+## How It Works
+
+- Opens and maintains a WebSocket connection (`wsConnectionString`) to the Pulsar engine to receive dispatched jobs.
+- Uses a storage-backed setup (`storage: unifiedStorage`) along with `apiKey` authentication and `concurrency` limits.
+- Supports `job.ack(true)` (deferred batch acknowledgement) and `job.ack(false)` (immediate acknowledgement), plus `removeOnFail` and `removeOnComplete`.
+- In persistent runtimes, register `shutdownListener(worker)` so the worker can shut down cleanly from storage when the process terminates.
+
+```typescript
+import {
+  PostgresDriver,
+  RedisDriver,
+  PulsarUnifiedStorage,
+  Worker,
+  shutdownListener,
+} from "@nightx.co/pulsar-client";
+
+const postgresDriver = new PostgresDriver({
+  connectionProtocol: "tcp",
+  connectionString: process.env.POSTGRES_CONNECTION_URL!,
+});
+
+const cacheStorage = new RedisDriver({
+  protocol: "tcp",
+  connectionString: process.env.REDIS_URL!,
+});
+
+const unifiedStorage = new PulsarUnifiedStorage({
+  cache: cacheStorage,
+  db: postgresDriver,
+  strategy: "AUTO",
+});
+
+const worker = new Worker(
+  "q_6",
+  async (job, index) => {
+    await job.ack(true);
+  },
+  {
+    apiKey: process.env.PULSAR_API_KEY!,
+    storage: unifiedStorage,
+    concurrency: 1,
+    wsConnectionString: "ws://127.0.0.1:9001",
+    reconnectionDelay: 2000,
+    removeOnFail: false,
+    removeOnComplete: true,
+    logger: console,
+  }
+);
+
+shutdownListener(worker);
+
+```
+
+## Key Options
+
+* `storage`: `PulsarUnifiedStorage` instance matching the Pulsar engine.
+* `apiKey`: Authentication key matching the Pulsar instance.
+* `concurrency`: Maximum number of jobs processed concurrently.
+* `wsConnectionString`: WebSocket endpoint exposed by the Pulsar engine.
+* `reconnectionDelay`: Base delay in milliseconds for exponential reconnection.
+* `removeOnFail` / `removeOnComplete`: Controls automatic removal of failed (after retries are exhausted) or completed jobs. *(Future patch)*
+* `logger`: Logger instance passed in worker options (e.g., `console`).

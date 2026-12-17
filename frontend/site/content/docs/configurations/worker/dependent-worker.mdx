@@ -1,0 +1,39 @@
+---
+title: DependentWorker (HTTP Proxy)
+description: HTTP proxy worker delegating job resolution to the Pulsar engine.
+---
+
+`DependentWorker` is an HTTP proxy alternative for environments where configuring local storage is unavailable or impractical.
+
+> **Note:** `DependentWorker` is not the recommended default, receives less maintenance than `Worker` and `HttpWorker`, and may be reconsidered or removed in future releases.
+
+## How It Works
+
+- Does not require local storage (`PulsarUnifiedStorage`) or a WebSocket connection.
+- Connects to the Pulsar engine's HTTP endpoint via `connection.url` (and optional `connection.headers`) with `apiKey` and `concurrency`.
+- Handles incoming HTTP requests through `handle(request, processor)` and delegates job acknowledgement and resolution operations to the Pulsar engine over HTTP.
+- Like `HttpWorker`, use the runtime's background execution mechanism when available and always return HTTP status `200`.
+
+```typescript
+import { DependentWorker } from "@nightx.co/pulsar-client";
+
+const dependentWorker = new DependentWorker<{ batman: string }>("q_2", {
+    apiKey: process.env.PULSAR_API_KEY!,
+    concurrency: 1,
+    connection: {
+        url: "http://localhost:9500",
+        headers: {},
+    },
+    removeOnFail: false,
+    removeOnComplete: true,
+});
+
+export async function handleRequest(request: Request) {
+    await dependentWorker.handle(request, async (job) => {
+        await job.ack(true);
+    })
+
+    return Response.json({ success: true }, { status: 200 });
+}
+
+```

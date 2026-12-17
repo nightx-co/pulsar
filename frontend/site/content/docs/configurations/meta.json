@@ -5,6 +5,7 @@
   "pages": [
     "overview",
     "queue",
-    "engine"
+    "engine",
+    "worker"
   ]
 }
