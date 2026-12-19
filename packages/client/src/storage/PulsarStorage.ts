@@ -104,13 +104,14 @@ export class PulsarUnifiedStorage {
         if(this.isDisconnected) return;
 
         this.isConnected = false;
-        this.isDisconnected = true;
 
         const tasks : Promise<void>[] = [];
         if (this.cache) tasks.push(this.cache.disconnect());
         if (this.db) tasks.push(this.db.disconnect());
 
         await Promise.all(tasks);
+        
+        this.isDisconnected = true;
     }
 
     public async healthCheck() {

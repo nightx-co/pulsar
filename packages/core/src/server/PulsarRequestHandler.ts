@@ -8,7 +8,6 @@ import { extractHeaders } from "./utility/extract-headers";
 import type { IsolateInstance } from "../service/Isolate.service";
 import type { Pulsar } from "../service/Pulsar.service";
 import type { PulsarUnifiedStorage } from "../storage/PulsarStorage";
-import { config } from "../service/ConfigurationStore";
 
 interface PulsarHandlerOptions {
     unifiedStorage : PulsarUnifiedStorage;
@@ -58,18 +57,7 @@ class PulsarRequestHandlerBuilder {
         const url = new URL(rawUrl);
         
         if (url.pathname.endsWith("/validate_config")) {
-            if (method !== "POST") {
-                return new Response(
-                    JSON.stringify({ error: "Method Not Allowed" }),
-                    {
-                        status: 405,
-                        headers: {
-                            "Allow": "POST",
-                            "Content-Type": "application/json",
-                        },
-                    },
-                )
-            }
+            if (method !== "POST") return { status: 405, message : "Method Not Allowed" };
             return await this.handleReconcileConfiguration();
         }
 

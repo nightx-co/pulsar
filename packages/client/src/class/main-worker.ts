@@ -120,7 +120,7 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
         this.isShuttingDown = true;
         if(this.reconnectTimer) {
             clearTimeout(this.reconnectTimer);
-            this.reconnectTimer?.unref();
+            this.reconnectTimer?.unref?.();
             this.reconnectTimer = null;
         }
 
@@ -130,7 +130,7 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
             socket.onopen = null;
             socket.onmessage = null;
             socket.onclose = null;
-            socket.onerror = null;
+            socket.onerror = () => {};
             socket.close(1000, 'SHUTDOWN');
         }
 

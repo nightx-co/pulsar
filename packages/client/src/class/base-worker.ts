@@ -79,63 +79,7 @@ export abstract class BaseWorker<TOptions extends BaseOptions = BaseOptions> {
         const batchPromise = this.runBatch(workerId, jobs, processor).finally(() => this.activeBatchPromises.delete(batchPromise));
         this.activeBatchPromises.add(batchPromise);
 
-        /*
-        await this.transport.connect();
-
-        const queue = [...jobs];
-        const concurrency = Math.min(this.options.concurrency ?? 1, Math.max(jobs.length, 1));
-        let nextIndex = 0;
-        let failedCount = 0;
-
-        this.logger.log(
-            jobs.length === 0
-                ? `${this.tag} Worker ${workerId} received no jobs. Nothing to process.`
-                : `${this.tag} Worker ${workerId} picked up ${jobs.length} job(s) (concurrency: ${concurrency}).`
-        )
-
-        const workerPool = async () => {
-            while (queue.length > 0) {
-                const job = queue.shift();
-                if (!job) return;
-
-                const index = nextIndex++;
-                const { cleanup, settled } = this.attachEventActions(job);
-                const consumerJob = this.createConsumerJob(job);
-
-                try {
-                    await processor(consumerJob, index);
-                }
-                catch (err) {
-                    failedCount++;
-                    this.logger.error(
-                        `${this.tag} Job ${job.id} failed with an unhandled error. ` +
-                        `It was not acknowledged and will become available again once its visibility timeout expires.`,
-                        err
-                    )
-                }
-                finally {
-                    cleanup();
-                    await settled();
-                }
-            }
-        }
-
-        try {
-            await Promise.all(Array.from({ length : concurrency }, () => workerPool()));
-        }
-        finally {
-            try {
-                await this.transport.deregister(workerId);
-            }
-            catch (err) {
-                this.logger.error(`${this.tag} Failed to deregister worker ${workerId}:`, err);
-            }
-
-            await this.dispatchDeferredActions(jobs);
-
-            this.logger.log(`${this.tag} Worker ${workerId} finished its batch: ` + `${jobs.length - failedCount} succeeded, ${failedCount} failed.`);
-        }
-        */
+        return batchPromise;
     }
 
     private async runBatch(workerId : string, jobs : Job[], processor : Processor) {
