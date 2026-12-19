@@ -1,0 +1,169 @@
+---
+title: TickController
+description: API reference for tick lifecycle management, per-queue state, shutdown draining, and cycle events.
+---
+
+## `TickController`
+
+Coordinates queue tick execution, active-tick tracking, cycle limits, shutdown behavior, and periodic health-check events.
+
+### Constructor
+
+```ts
+new TickController(options: ITickController)
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `options.clock` | `PulsarClock` | Clock used to clear queue-specific timing state. |
+| `options.tickService` | `TickService` | Executes a queue tick. |
+| `options.scheduler` | `Scheduler` | Cancels pending queue schedules. |
+| `options.storage` | `PulsarUnifiedStorage` | Provides global worker counts. |
+| `options.runtimeStrategy` | `PulsarRuntimeCore` | Executes, schedules, and purges runtime tick work. |
+
+The constructor calls `initializeState()`.
+
+***
+
+## `ITickController`
+
+```ts
+interface ITickController {
+    clock: PulsarClock;
+    tickService: TickService;
+    scheduler: Scheduler;
+    storage: PulsarUnifiedStorage;
+    runtimeStrategy: PulsarRuntimeCore;
+}
+```
+
+Constructor dependency object for `TickController`.
+
+***
+
+## Public methods
+
+### `initializeState`
+
+```ts
+initializeState(): void
+```
+
+Clears all per-queue tick state and active-tick entries.
+
+### `resetQueueState`
+
+```ts
+resetQueueState(queue: string): void
+```
+
+Removes tick state and active-tick status for the specified queue.
+
+### `runTick`
+
+```ts
+runTick(queueConfig: EngineQueuesConfig): Promise<void>
+```
+
+Runs one tick for the specified queue through `runtimeStrategy.executeTick()`.
+
+The method returns immediately when the controller is shutting down.
+
+Inside the runtime tick callback:
+
+1. Checks `QueueFSM.canExecuteTick(queue)`.
+2. Logs the current FSM state and returns when execution is blocked.
+3. Initializes tick state for the queue when none exists.
+4. Returns when the queue already has an active tick or is marked as stopped.
+5. Marks the queue as active and cancels its pending scheduler timer.
+6. Calculates available global slots from `config.get("swarmConfig")?.maxGlobalConcurrency` and the global active worker count.
+7. Calls `tickService.run(queueConfig, globalAvailableSlots)` when slots are available and the queue is not stopped.
+8. Removes the queue from the active set and updates its tick counter.
+9. Schedules the next tick through `runtimeStrategy.scheduleTick()` when the queue is not stopped and the controller is not shutting down.
+
+Errors from the tick execution path are logged as orchestrator errors.
+
+The returned promise is tracked in the controller's in-flight tick set until it settles.
+
+### `endTick`
+
+```ts
+endTick(queue: string): void
+```
+
+Stops the tick cycle for a queue.
+
+When the queue has state and is not already stopped, the method:
+
+- Marks the queue as stopped.
+- Cancels its scheduler timer.
+- Clears its clock state.
+- Calls `runtimeStrategy.purgeTimersAndAwaitPromises(queue)`.
+
+The method emits `"tick:cycle-completed"` when the runtime is persistent or every queue in `config.raw.queues` is stopped.
+
+Event payload:
+
+```ts
+{
+  queue: string;
+  cycles: number;
+}
+```
+
+`cycles` is the queue's current tick count, or `1` when no count is available.
+
+### `shutdown`
+
+```ts
+shutdown(drainTimeoutMs?: number): Promise<void>
+```
+
+Stops all queue tick cycles and waits for in-flight work to settle.
+
+The method:
+
+1. Sets the controller into shutdown mode.
+2. Calls `endTick()` for every tracked queue.
+3. Waits for all in-flight tick promises through `withTimeout()` and `Promise.allSettled()`.
+4. Cancels scheduler timers for every tracked queue.
+
+Default `drainTimeoutMs`: `10000`.
+
+***
+
+## Internal behavior
+
+### Tick state initialization
+
+A queue's tick state is created with:
+
+| Property | Initial value |
+| --- | --- |
+| `count` | `0` |
+| `max` | `queueConfig.cycleTickLimit ?? 10` |
+| `stopped` | `false` |
+
+Existing state is not replaced.
+
+### Tick counter updates
+
+After each tick, the counter is incremented.
+
+When the counter reaches the queue's maximum:
+
+- `endTick(queue)` is called.
+
+The update returns `true` when the queue was already stopped or reached its cycle limit.
+
+### Periodic health checks
+
+Health-check events are throttled by `config.get("engine.healthCheckIntervalSec")`, defaulting to `15` seconds.
+
+When the interval has elapsed and `runtimeStrategy.shouldShutdownOnCycleComplete` is false, the controller emits:
+
+```ts
+PulsarEventBus.emit("engine:health-check-requested", {
+    timestamp: Date.now(),
+});
+```

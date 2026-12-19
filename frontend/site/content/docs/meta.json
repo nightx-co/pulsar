@@ -1,0 +1,12 @@
+{
+    "title": "",
+    "description": "",
+    "root": false,
+    "pages": [
+        "getting-started",
+        "core-concepts",
+        "configurations",
+        "architecture",
+        "api"
+    ]
+}

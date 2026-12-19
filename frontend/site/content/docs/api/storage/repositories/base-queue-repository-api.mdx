@@ -1,0 +1,191 @@
+---
+title: BaseQueueRepository
+description: API reference for the abstract queue repository contract.
+---
+
+## `BaseQueueRepository`
+
+Abstract base class for queue repositories.
+
+Concrete implementations:
+
+- `PostgresQueueRepository`
+- `RedisQueueRepository`
+
+### `IQueueRepository`
+
+```ts
+export type IQueueRepository = BaseQueueRepository;
+```
+
+---
+
+## `IBatchCandidate`
+
+Each batch candidate passed to `registerWorker()` provides a worker identifier.
+
+```ts
+interface IBatchCandidate {
+    workerId: string;
+}
+```
+
+---
+
+## Methods
+
+### `registerWorker`
+
+```ts
+registerWorker(
+    queue: string,
+    candidateBatches: IBatchCandidate[],
+    concurrency: number,
+    globalMaxConcurrency: number,
+): Promise<string[]>
+```
+
+Registers candidate workers for a queue.
+
+Returns the worker IDs that received a slot.
+
+### `deregisterWorker`
+
+```ts
+deregisterWorker(workerId: string, queue: string): Promise<void>
+```
+
+Releases the slot held by a worker.
+
+### `resetAllocatedWorkerSlots`
+
+```ts
+resetAllocatedWorkerSlots(queue: string): Promise<void>
+```
+
+Clears allocated worker slots for a queue.
+
+### `getActiveWorkersCount`
+
+```ts
+getActiveWorkersCount(queue: string): Promise<number>
+```
+
+Returns the number of active workers for a queue.
+
+### `getGlobalActiveWorkersCount`
+
+```ts
+getGlobalActiveWorkersCount(): Promise<number>
+```
+
+Returns the number of active workers across all queues.
+
+### `claimGlobalJobBudget`
+
+```ts
+claimGlobalJobBudget(requested: number, maxGlobalJobsPerTick: number): Promise<{
+    granted: number;
+    window: string;
+}>
+```
+
+Requests a portion of the global per-tick job budget.
+
+Returns the granted job count and the budget window identifier.
+
+### `refundGlobalJobBudget`
+
+```ts
+refundGlobalJobBudget(amount: number, window: string): Promise<void>
+```
+
+Returns unused jobs to the global budget window.
+
+### `acquireQueueLock`
+
+```ts
+acquireQueueLock(
+    lockKey: string,
+    ownerId: string,
+    ttlMs: number,
+): Promise<boolean>
+```
+
+Attempts to acquire a queue lock for the specified owner.
+
+Returns `true` when the lock is acquired.
+
+### `releaseQueueLock`
+
+```ts
+releaseQueueLock(lockKey: string, ownerId: string): Promise<boolean>
+```
+
+Releases a queue lock held by the specified owner.
+
+Returns `true` when the lock is released.
+
+### `claimWakeup`
+
+```ts
+claimWakeup(
+    queue: string,
+    targetMs: number,
+    ttlMs: number,
+): Promise<boolean>
+```
+
+Claims a wakeup slot for a queue.
+
+Returns `true` when the wakeup claim succeeds.
+
+### `clearWakeup`
+
+```ts
+clearWakeup(queue: string): Promise<void>
+```
+
+Clears the stored wakeup entry for a queue.
+
+### `evaluateDeadRun`
+
+```ts
+evaluateDeadRun(
+    queueName: string,
+    poolerType: "interval-driven-pooler" | "event-driven-pooler",
+    totalJobs: number,
+    continuationOwnerId: string,
+    dispatchTtlMs: number,
+    idpLockKey?: string,
+    edpLockPrefix?: string,
+): Promise<boolean>
+```
+
+Determines whether the current execution may continue.
+
+Returns `true` when continuation is allowed.
+
+### `clearDispatchPending`
+
+```ts
+clearDispatchPending(lockKey: string): Promise<void>
+```
+
+Clears the pending dispatch marker associated with a lock key.
+
+### `setFutureSchedule`
+
+```ts
+setFutureSchedule(queue: string, scheduleAt: string): Promise<void>
+```
+
+Stores the next scheduled execution time for a queue.
+
+### `getStopSignal`
+
+```ts
+getStopSignal(queue: string): Promise<boolean>
+```
+
+Returns whether a stop signal is active for the queue.

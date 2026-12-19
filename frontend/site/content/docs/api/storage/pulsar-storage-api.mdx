@@ -1,0 +1,124 @@
+---
+title: PulsarUnifiedStorage
+description: API reference for the Pulsar storage layer.
+---
+
+## `PulsarUnifiedStorage`
+
+Coordinates the Postgres driver, optional Redis driver, queue repository, and engine operation repository.
+
+### Constructor
+
+```ts
+new PulsarUnifiedStorage(options: PulsarStorageOptions)
+```
+
+Creates the storage layer and resolves the active storage strategy.
+
+The constructor throws when:
+
+- `options.db` is missing.
+- `strategy` resolves to `"REDIS_CACHE"` without a `cache` driver.
+
+### `PulsarStorageOptions`
+
+```ts
+interface PulsarStorageOptions {
+    cache?: RedisDriver;
+    db: PostgresDriver;
+    strategy?: StorageStrategy;
+    syncIntervalMs?: number;
+}
+```
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `cache?` | `RedisDriver` | — | Optional Redis driver. Required for `"REDIS_CACHE"`. |
+| `db` | `PostgresDriver` | — | Postgres driver. Required. |
+| `strategy?` | `StorageStrategy` | `"AUTO"` | Storage strategy. |
+| `syncIntervalMs?` | `number` | `500` | Sync interval in milliseconds. |
+
+### `StorageStrategy`
+
+```ts
+type StorageStrategy = | "AUTO" | "REDIS_CACHE" | "PG_UNLOGGED";
+```
+
+| Value | Description |
+| --- | --- |
+| `"AUTO"` | Uses `"REDIS_CACHE"` when `cache` is provided; otherwise uses `"PG_UNLOGGED"`. |
+| `"REDIS_CACHE"` | Uses `RedisQueueRepository`. Requires `cache`. |
+| `"PG_UNLOGGED"` | Uses `PostgresQueueRepository`. |
+
+### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `repository` | `IQueueRepository` | Active queue repository. |
+| `cache?` | `RedisDriver` | Redis driver, when provided. |
+| `db` | `PostgresDriver` | Postgres driver. |
+| `ops` | `PostgresEngineOperationRepository` | Engine operation repository backed by Postgres. |
+| `strategy` | `StorageStrategy` | Resolved storage strategy. |
+| `syncIntervalMs` | `number` | Resolved sync interval. |
+
+## Methods
+
+### `bindInstanceId`
+
+```ts
+bindInstanceId(instanceId: string): void
+```
+
+Calls `setKeyPrefix(instanceId)` on the Redis driver, when present, and on the Postgres driver.
+
+### `connect`
+
+```ts
+connect(): Promise<void>
+```
+
+Connects the configured drivers in parallel.
+
+The method is idempotent while the storage layer is connected. After both connection promises resolve, it logs the active strategy and marks the layer as connected.
+
+### `disconnect`
+
+```ts
+disconnect(): Promise<void>
+```
+
+Disconnects the configured drivers in parallel.
+
+The method is idempotent while the storage layer is disconnected.
+
+### `healthCheck`
+
+```ts
+healthCheck(): Promise<Record<string, StorageHealth>>
+```
+
+Returns health information for the Postgres driver under the `db` key.
+
+```ts
+{
+    db: StorageHealth;
+}
+```
+
+The current implementation does not include Redis health in the returned object.
+
+### `StorageHealth`
+
+```ts
+interface StorageHealth {
+    status: "up" | "down" | "degraded";
+    latencyMs: number;
+    details?: Record<string, any>;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `status` | `"up" \| "down" \| "degraded"` | Current health state. |
+| `latencyMs` | `number` | Health-check duration in milliseconds. |
+| `details?` | `Record<string, any>` | Additional diagnostic data. |

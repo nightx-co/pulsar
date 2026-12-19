@@ -1,0 +1,120 @@
+---
+title: RedisDriver
+description: API reference for the Redis storage driver.
+---
+
+## `RedisDriver`
+
+Implements `IPulsarDriver` with `type = "cache"` and `name = "RedisDriver"`.
+
+Supports Redis over TCP through `ioredis` and over HTTP through `@upstash/redis`.
+
+### Constructor
+
+```ts
+new RedisDriver(options: RedisDriverOptions)
+```
+
+Creates a driver instance. Clients are initialized on `connect()`.
+
+### `RedisDriverOptions`
+
+```ts
+type RedisDriverOptions =
+  | {
+      connectionString: string;
+      protocol: "tcp";
+    }
+  | {
+      protocol: "http";
+      token: string;
+      url: string;
+    };
+```
+
+| Variant | Property | Type | Description |
+| --- | --- | --- | --- |
+| TCP | `protocol` | `"tcp"` | Uses a direct Redis TCP connection. |
+| TCP | `connectionString` | `string` | Redis connection string. |
+| HTTP | `protocol` | `"http"` | Uses the Upstash Redis REST client. |
+| HTTP | `url` | `string` | Redis REST endpoint. |
+| HTTP | `token` | `string` | Authentication token for the REST endpoint. |
+
+### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `type` | `"cache"` | Driver category. |
+| `name` | `"RedisDriver"` | Driver name. |
+| `options` | `RedisDriverOptions` | Options passed to the constructor. |
+| `prefix?` | `string` | Key prefix assigned through `setKeyPrefix()`. |
+
+## Methods
+
+### `setKeyPrefix`
+
+```ts
+setKeyPrefix(instanceId: string): void
+```
+
+Sets `prefix` to the provided instance ID.
+
+### `connect`
+
+```ts
+connect(): Promise<void>
+```
+
+Initializes the client for the configured protocol.
+
+For TCP, the driver creates an `ioredis` client with `lazyConnect: true` and `maxRetriesPerRequest: 3`. If the client status is `"wait"`, it opens the connection.
+
+For HTTP, the driver creates an Upstash Redis client and calls `ping()`. A successful `"pong"` response is logged. Any other response produces a warning but does not reject the promise.
+
+Calling `connect()` more than once reuses the existing client.
+
+### `disconnect`
+
+```ts
+disconnect(): Promise<void>
+```
+
+Closes the TCP client with `quit()` when it is not already closed. If `quit()` fails, the driver calls `disconnect()` on the underlying client.
+
+For HTTP connections, this method has no effect.
+
+### `healthCheck`
+
+```ts
+healthCheck(): Promise<StorageHealth>
+```
+
+Calls `ping()` on the active client and measures elapsed time.
+
+Returns `status: "up"` when the ping succeeds. On failure, returns `status: "down"` with the error message in `details.error`.
+
+### `StorageHealth`
+
+```ts
+interface StorageHealth {
+    status: "up" | "down" | "degraded";
+    latencyMs: number;
+    details?: Record<string, any>;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `status` | `"up" \| "down" \| "degraded"` | Current driver health. |
+| `latencyMs` | `number` | Health-check duration in milliseconds. |
+| `details?` | `Record<string, any>` | Additional diagnostic data. |
+
+### `getNativeClient`
+
+```ts
+getNativeClient<T = RedisTCP | RedisHTTP>(protocol?: "tcp" | "http"): T
+```
+
+Returns the initialized native client.
+
+When `protocol` is omitted, the driver uses the protocol from its constructor options. Throws if the requested client has not been initialized.

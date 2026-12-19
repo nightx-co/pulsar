@@ -1,0 +1,10 @@
+{
+  "title": "Storage",
+  "description": "Understand how Pulsar storage api aeferences.",
+  "root": false,
+  "pages": [
+    "drivers",
+    "repositories",
+    "pulsar-storage-api"
+  ]
+}
