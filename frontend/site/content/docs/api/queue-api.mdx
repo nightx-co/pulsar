@@ -59,7 +59,7 @@ The returned `consumer.queue` is set to `config.queue`.
 | `n` | `number` | — | Number of jobs assigned to each worker batch. |
 | `maxJobsPerTick?` | `number` | — | Maximum number of jobs fetched in one tick. When `concurrency * n` exceeds this value, active workers are scaled down. |
 | `cycleTickLimit?` | `number` | `10` | Tick budget allocated to the isolate. The execution cycle is marked complete when this limit is reached. |
-| `sleep?` | `number` | `30` in `read()` | Visibility timeout passed to `pgmq.read`. Controls how long a read message remains hidden before redelivery. |
+| `sleep?` | `number` | `10` in `read()` | Visibility timeout passed to `pgmq.read`. Controls how long a read message remains hidden before redelivery. |
 | `stateTransitionPolicy?` | `StateTransitionPolicy` | — | Rules for switching between active and idle queue timing profiles. |
 | `interventionPolicy?` | `"tick" \| "cycle" \| "inherit"` | `"inherit"` | Determines when external cancellation or stop signals are evaluated. |
 

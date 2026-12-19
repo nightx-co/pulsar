@@ -178,7 +178,7 @@ When the delay exceeds `profile.maxNextTickDelayMs`, the scheduler calls `onFutu
 
 Synchronous errors from `onFutureSchedule` are logged. Rejected promises returned by `onFutureSchedule` are also logged.
 
-No timer is scheduled when no condition matches or when an idle profile has no `idleTickDelayMs`.
+No timer is scheduled when no condition matches or when `idleTickDelayMs` is `undefined` or `0`.
 
 ### Timer behavior
 

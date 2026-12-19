@@ -71,7 +71,7 @@ For TCP, the driver creates an `ioredis` client with `lazyConnect: true` and `ma
 
 For HTTP, the driver creates an Upstash Redis client and calls `ping()`. A successful `"pong"` response is logged. Any other response produces a warning but does not reject the promise.
 
-Calling `connect()` more than once reuses the existing client.
+Calling `connect()` again while connected reuses the existing client; after `disconnect()`, TCP creates a new client.
 
 ### `disconnect`
 

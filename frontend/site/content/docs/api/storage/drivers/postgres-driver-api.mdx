@@ -60,7 +60,7 @@ Creates the Postgres client with `prepare: false` and runs `SELECT 1`.
 
 If the query succeeds, the driver logs the active connection. If it fails, the error is logged and rethrown.
 
-Calling `connect()` after a successful connection has no effect.
+Calling `connect()` after a successful connection has no effect. A failed initial health check also leaves the client marked connected, so subsequent calls do not retry.
 
 ### `disconnect`
 

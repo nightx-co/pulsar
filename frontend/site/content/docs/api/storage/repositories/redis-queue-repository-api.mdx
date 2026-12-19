@@ -32,6 +32,7 @@ If `driver.prefix` is missing, the repository throws when accessing a prefixed k
 ```ts
 interface IBatchCandidate {
     workerId: string;
+    batch : QueueMessage[];
 }
 ```
 

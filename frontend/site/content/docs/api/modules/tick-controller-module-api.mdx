@@ -81,7 +81,7 @@ Inside the runtime tick callback:
 8. Removes the queue from the active set and updates its tick counter.
 9. Schedules the next tick through `runtimeStrategy.scheduleTick()` when the queue is not stopped and the controller is not shutting down.
 
-Errors from the tick execution path are logged as orchestrator errors.
+Errors while retrieving global worker counts or running `tickService.run()` are logged as orchestrator errors; errors from `runtimeStrategy.executeTick()` and `scheduleTick()` propagate to the caller.
 
 The returned promise is tracked in the controller's in-flight tick set until it settles.
 

@@ -1,6 +1,6 @@
 {
   "title": "Storage",
-  "description": "Understand how Pulsar storage api aeferences.",
+  "description": "Understand how Pulsar storage api references.",
   "root": false,
   "pages": [
     "drivers",

@@ -298,7 +298,7 @@ export class PostgresQueueRepository extends BaseQueueRepository {
     }
 
     override async clearDispatchPending(lockKey : string) : Promise<void> {
-        const dispatchKey = `${lockKey}:pending`;
+        const dispatchKey = `${this.prefix}:${lockKey}:pending`;
  
         await this.sql`
             DELETE FROM pulsar.queue_cache
