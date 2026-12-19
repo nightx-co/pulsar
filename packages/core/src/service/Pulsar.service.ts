@@ -104,7 +104,8 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
             IN THE FUTURE THIS EDGE CASE MIGHT BE HANDLED BETTER AND THIS PART WILL BE REMOVED.
         */
         if (!this.shutdownPromise && this.activeQueues.size === 0) {
-            this.releaseLifecycle();
+            if (this.runtimeStrategy.shouldShutdownOnCycleComplete) await this.shutdown('CYCLE');
+            else this.releaseLifecycle();
         }
     }
 
@@ -153,7 +154,6 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
     }
 
     public async shutdown (source : ShutdownSource = 'CYCLE') {
-        //this.shutdownPromise ??= this.doShutdown(source);
         this.shutdownPromise ??= this.doShutdown(source).finally(() => this.releaseLifecycle());
         return this.shutdownPromise;
     }

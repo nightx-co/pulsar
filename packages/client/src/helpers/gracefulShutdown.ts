@@ -98,9 +98,7 @@ export function shutdownListener(worker: Worker): void {
         log(`Received ${reason}. Starting graceful shutdown...`);
 
         try {
-            await new Promise<void>((resolve) => {
-                Promise.resolve(worker.disconnect()).finally(() => resolve());
-            });
+            await worker.disconnect();
 
             log('Database and cache connections closed.');
             terminateProcess(0, runtime);
@@ -116,7 +114,10 @@ export function shutdownListener(worker: Worker): void {
 
         deno?.addSignalListener('SIGINT', () => void shutdown('SIGINT'));
         deno?.addSignalListener('SIGTERM', () => void shutdown('SIGTERM'));
-        deno?.addSignalListener('SIGBREAK', () => void shutdown('SIGBREAK'));
+        
+        if ((deno as { build?: { os?: string } } | undefined)?.build?.os === 'windows') {
+            deno?.addSignalListener('SIGBREAK', () => void shutdown('SIGBREAK'));
+        }
 
         return;
     }

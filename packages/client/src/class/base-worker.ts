@@ -27,6 +27,10 @@ export abstract class BaseWorker<TOptions extends BaseOptions = BaseOptions> {
     protected abstract readonly transport : IWorkerTransport;
     protected readonly logger : LoggerService;
 
+    private inFlightTasks = new Set<Promise<unknown>>();
+    private activeBatchPromises = new Set<Promise<void>>();
+    protected isShuttingDown = false;
+
     constructor(public readonly queueName : string, public readonly options : TOptions) {
         this.validateOptions();
         this.logger = new LoggerService();
@@ -54,7 +58,28 @@ export abstract class BaseWorker<TOptions extends BaseOptions = BaseOptions> {
         return `[Worker:${this.queueName}]`;
     }
 
+    public get shuttingDown() : boolean {
+        return this.isShuttingDown;
+    }
+
+    private trackTask<T>(promise : Promise<T>) : Promise<T> {
+        const tracked = promise.finally(() => {
+            this.inFlightTasks.delete(tracked);
+        })
+
+        this.inFlightTasks.add(tracked);
+        return tracked;
+    }
+
     public async handleProcesses (workerId : string, jobs : Job[], processor : Processor) {
+        if (this.isShuttingDown) {
+            throw new Error(`${this.tag} Worker is shutting down; rejecting new batch for worker ${workerId}.`);
+        }
+
+        const batchPromise = this.runBatch(workerId, jobs, processor).finally(() => this.activeBatchPromises.delete(batchPromise));
+        this.activeBatchPromises.add(batchPromise);
+
+        /*
         await this.transport.connect();
 
         const queue = [...jobs];
@@ -110,6 +135,65 @@ export abstract class BaseWorker<TOptions extends BaseOptions = BaseOptions> {
 
             this.logger.log(`${this.tag} Worker ${workerId} finished its batch: ` + `${jobs.length - failedCount} succeeded, ${failedCount} failed.`);
         }
+        */
+    }
+
+    private async runBatch(workerId : string, jobs : Job[], processor : Processor) {
+        await this.transport.connect();
+
+        const queue = [...jobs];
+        const concurrency = Math.min(this.options.concurrency ?? 1, Math.max(jobs.length, 1));
+        let nextIndex = 0;
+        let failedCount = 0;
+
+        this.logger.log(
+            jobs.length === 0
+                ? `${this.tag} Worker ${workerId} received no jobs. Nothing to process.`
+                : `${this.tag} Worker ${workerId} picked up ${jobs.length} job(s) (concurrency: ${concurrency}).`
+        )
+
+        const workerPool = async () => {
+            while (queue.length > 0) {
+                const job = queue.shift();
+                if (!job) return;
+
+                const index = nextIndex++;
+                const { cleanup, settled } = this.attachEventActions(job);
+                const consumerJob = this.createConsumerJob(job);
+
+                try {
+                    await this.trackTask(Promise.resolve(processor(consumerJob, index)));
+                }
+                catch (err) {
+                    failedCount++;
+                    this.logger.error(
+                        `${this.tag} Job ${job.id} failed with an unhandled error. ` +
+                        `It was not acknowledged and will become available again once its visibility timeout expires.`,
+                        err
+                    )
+                }
+                finally {
+                    cleanup();
+                    await settled();
+                }
+            }
+        }
+
+        try {
+            await Promise.all(Array.from({ length : concurrency }, () => workerPool()));
+        }
+        finally {
+            try {
+                await this.trackTask(Promise.resolve(this.transport.deregister(workerId)));
+            }
+            catch (err) {
+                this.logger.error(`${this.tag} Failed to deregister worker ${workerId}:`, err);
+            }
+
+            await this.trackTask(this.dispatchDeferredActions(jobs));
+
+            this.logger.log(`${this.tag} Worker ${workerId} finished its batch: ` + `${jobs.length - failedCount} succeeded, ${failedCount} failed.`);
+        }
     }
 
     private createConsumerJob<T>(job : Job<T>) : ConsumerJob<T> {
@@ -127,10 +211,11 @@ export abstract class BaseWorker<TOptions extends BaseOptions = BaseOptions> {
         const pending : Promise<void>[] = [];
 
         const handle = (action : DeferredAction) => () => {
-            const task = this.transport[action](this.queueName, job.id)
+            const task = this.trackTask(this.transport[action](this.queueName, job.id)
                 .then(() => this.logger.log(`${this.tag} Job ${job.id} ${ACTION_LABELS[action]}.`))
                 .catch((err : unknown) => this.logger.error(`${this.tag} Failed to apply "${action}" to job ${job.id}:`, err))
-            
+            )
+
             pending.push(task);
         }
 
@@ -174,6 +259,43 @@ export abstract class BaseWorker<TOptions extends BaseOptions = BaseOptions> {
             catch (err) {
                 this.logger.error(`${this.tag} Failed to apply deferred "${action}" to ${ids.length} job(s) (ids: ${ids.join(', ')}):`, err);
             }
+        }
+    }
+
+    public async gracefulShutdown(timeoutMs = 30_000) {
+        this.isShuttingDown = true;
+
+        const drain = async () => {
+            while (this.activeBatchPromises.size > 0 || this.inFlightTasks.size > 0) {
+                await Promise.allSettled([
+                    ...this.activeBatchPromises,
+                    ...this.inFlightTasks,
+                ])
+            }
+        }
+
+        if (timeoutMs <= 0) {
+            await drain();
+            return;
+        }
+
+        let timerId : ReturnType<typeof setTimeout> | undefined;
+        try {
+            await Promise.race([
+                drain(),
+                new Promise<void>((resolve) => {
+                    timerId = setTimeout(() => {
+                        this.logger.error(
+                            `${this.tag} Graceful shutdown timed out after ${timeoutMs}ms with ` +
+                            `${this.activeBatchPromises.size} batch(es) and ${this.inFlightTasks.size} task(s) still in flight.`
+                        );
+                        resolve();
+                    }, timeoutMs);
+                })
+            ])
+        }
+        finally {
+            if (timerId !== undefined) clearTimeout(timerId);
         }
     }
 }

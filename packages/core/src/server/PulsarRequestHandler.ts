@@ -57,7 +57,19 @@ class PulsarRequestHandlerBuilder {
 
         const url = new URL(rawUrl);
         
-        if (url.pathname.endsWith("/validate_config") && method == "POST") {
+        if (url.pathname.endsWith("/validate_config")) {
+            if (method !== "POST") {
+                return new Response(
+                    JSON.stringify({ error: "Method Not Allowed" }),
+                    {
+                        status: 405,
+                        headers: {
+                            "Allow": "POST",
+                            "Content-Type": "application/json",
+                        },
+                    },
+                )
+            }
             return await this.handleReconcileConfiguration();
         }
 

@@ -9,7 +9,7 @@ description: Persistent runtime consumer using WebSocket connections and shutdow
 
 - Opens and maintains a WebSocket connection (`wsConnectionString`) to the Pulsar engine to receive dispatched jobs.
 - Uses a storage-backed setup (`storage: unifiedStorage`) along with `apiKey` authentication and `concurrency` limits.
-- Supports `job.ack(true)` (deferred batch acknowledgement) and `job.ack(false)` (immediate acknowledgement), plus `removeOnFail` and `removeOnComplete`.
+- Supports `job.ack(true)` (deferred batch acknowledgement) and `job.ack(false)` (immediate acknowledgement).
 - In persistent runtimes, register `shutdownListener(worker)` so the worker can shut down cleanly from storage when the process terminates.
 
 ```typescript

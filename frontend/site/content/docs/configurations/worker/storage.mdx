@@ -39,4 +39,4 @@ const unifiedStorage = new PulsarUnifiedStorage({
 ## Engine Matching & Runtime Protocols
 
 * **Match the Pulsar engine**: Keep your storage drivers and configuration aligned with the Pulsar engine. Mismatches can cause failed acknowledgements and stalled job processing.
-* **Runtime protocol differences**: Even if the Pulsar instance runs in a persistent runtime, workers deployed in serverless or edge environments can use HTTP/REST based connection protocols rather than `tcp` where supported by your deployment setup.
+* **Runtime protocol differences**: Even if the Pulsar instance runs in a persistent runtime, workers deployed in serverless or edge environments can use a driver protocol that differs from the Pulsar instance's protocol, depending on the constraints and capabilities of the deployment environment.

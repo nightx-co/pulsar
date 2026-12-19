@@ -163,7 +163,7 @@ function validateDuplicatedQueues(logger : ILogger, queues : QueueModule[]) {
 }
 
 function validateQueuesName(logger : ILogger, queues : QueueModule[]) {
-    const QUEUE_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+    const QUEUE_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,47}$/;
 
     for(const { queue } of queues) {
         if (!QUEUE_NAME_PATTERN.test(queue)) {

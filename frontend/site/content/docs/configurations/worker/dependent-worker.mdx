@@ -17,23 +17,30 @@ description: HTTP proxy worker delegating job resolution to the Pulsar engine.
 ```typescript
 import { DependentWorker } from "@nightx.co/pulsar-client";
 
+interface ExecutionContextLike {
+    waitUntil?: (promise: Promise<unknown>) => void;
+}
+
 const dependentWorker = new DependentWorker<{ batman: string }>("q_2", {
     apiKey: process.env.PULSAR_API_KEY!,
     concurrency: 1,
     connection: {
-        url: "http://localhost:9500",
+        url: "http://localhost:9500", // pulsar endpoint
         headers: {},
-    },
-    removeOnFail: false,
-    removeOnComplete: true,
-});
+    }
+})
 
-export async function handleRequest(request: Request) {
-    await dependentWorker.handle(request, async (job) => {
+export async function handleRequest(request: Request, ctx?: ExecutionContextLike) {
+    const task = dependentWorker.handle(request, async (job) => {
         await job.ack(true);
     })
 
+    if (ctx?.waitUntil) {
+        ctx.waitUntil(task);
+    }
+    else {
+        await task;
+    }
+
     return Response.json({ success: true }, { status: 200 });
 }
-
-```

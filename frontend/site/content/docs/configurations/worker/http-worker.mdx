@@ -7,6 +7,7 @@ description: Serverless and edge consumer processing incoming HTTP requests.
 
 ## How It Works
 
+- Does not require `wsConnectionString`; `storage` (`PulsarUnifiedStorage`) and `apiKey` are required, while `concurrency` defaults to `1`.
 - Does not require `wsConnectionString`, but still requires `storage` (`PulsarUnifiedStorage`), `apiKey`, and `concurrency`.
 - Runs job processing inside `worker.handle(request, async (job, index) => { ... })` using `job.ack(true)` or `job.ack(false)`.
 - In edge and serverless runtimes that support background execution (`waitUntil`), schedule `worker.handle(...)` in the background so the HTTP response is not blocked.
@@ -39,9 +40,7 @@ const unifiedStorage = new PulsarUnifiedStorage({
 const worker = new HttpWorker("orders", {
     storage: unifiedStorage,
     concurrency: 5,
-    apiKey: process.env.PULSAR_API_KEY!,
-    removeOnFail: false,
-    removeOnComplete: true,
+    apiKey: process.env.PULSAR_API_KEY!
 });
 
 export default {
