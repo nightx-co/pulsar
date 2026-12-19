@@ -1,0 +1,11 @@
+{
+  "title": "Modules",
+  "description": "Modules api references",
+  "root": false,
+  "pages": [
+    "queue-module-api",
+    "scheduler-module-api",
+    "tick-module-api",
+    "tick-controller-module-api"
+  ]
+}

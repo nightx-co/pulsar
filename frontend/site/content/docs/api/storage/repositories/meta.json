@@ -1,0 +1,11 @@
+{
+  "title": "Repositories",
+  "description": "Pulsar storage repositories api references.",
+  "root": false,
+  "pages": [
+    "base-queue-repository-api",
+    "postgres-engine-operation-repository-api",
+    "postgres-queue-repository-api",
+    "redis-queue-repository-api"
+  ]
+}

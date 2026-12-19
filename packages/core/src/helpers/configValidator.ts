@@ -34,6 +34,7 @@ export function configValidator(config : EngineConfig, logger : ILogger) {
 
     validateRuntimeRequiredDependencies(config, logger);
     validateDuplicatedQueues(logger, queues);
+    validateQueuesName(logger, queues);
     validateConsumersType(config, logger, consumers);
 
     if(config.runtime === PulsarRuntime.PERSISTENT) {
@@ -158,6 +159,18 @@ function validateDuplicatedQueues(logger : ILogger, queues : QueueModule[]) {
     if(duplicateQueueNames.length > 0) {
         logger.error("[ConfigurationStore]: Duplicate queues found -> ", duplicateQueueNames);
         throw new Error("Duplicate queue names detected in the configuration.");
+    }
+}
+
+function validateQueuesName(logger : ILogger, queues : QueueModule[]) {
+    const QUEUE_NAME_PATTERN = /^(?=.*[a-zA-Z0-9])[a-zA-Z0-9_-]{1,47}$/;
+
+    for(const { queue } of queues) {
+        if (!QUEUE_NAME_PATTERN.test(queue)) {
+            const message = `Invalid queue name "${queue}". Only letters, numbers, hyphens (-), and underscores (_) are allowed.`;
+            logger.error(message);
+            throw new Error(message);
+        }
     }
 }
 

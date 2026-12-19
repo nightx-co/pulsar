@@ -1,0 +1,189 @@
+---
+title: Scheduler
+description: API reference for queue scheduling, timing profiles, timer cancellation, and delayed-job handoff.
+---
+
+## `Scheduler`
+
+Manages per-queue timers and selects the next scheduling interval from the queue's timing profile.
+
+### Constructor
+
+```ts
+new Scheduler()
+```
+
+Creates an empty scheduler with no registered queue profiles or pending timers.
+
+***
+
+## Types
+
+### `ScheduleRequest`
+
+```ts
+interface ScheduleRequest {
+    queue: string;
+    readyJobs: number;
+    delayedJobs: number;
+    availableSlots: number;
+    nextVisibleAt?: number | null;
+}
+```
+
+Exported request shape for queue scheduling data.
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `queue` | `string` | Queue identifier. |
+| `readyJobs` | `number` | Number of jobs ready for processing. |
+| `delayedJobs` | `number` | Number of delayed jobs. |
+| `availableSlots` | `number` | Number of available worker slots. |
+| `nextVisibleAt?` | `number \| null` | Next delayed-job visibility timestamp in milliseconds. |
+
+### `ScheduleMetrics`
+
+```ts
+interface ScheduleMetrics {
+    queue: string;
+    readyJobs: number;
+    delayedJobs: number;
+    availableSlots: number;
+    nextVisibleAt?: number | null;
+}
+```
+
+Metrics used by `scheduleNext()`.
+
+### `ScheduleOptions`
+
+```ts
+interface ScheduleOptions {
+    metrics: ScheduleMetrics;
+    onNext: () => void | Promise<void>;
+    onUpcomingDelayedNext?: (upcomingTimeMs: number) => void | Promise<void>;
+    onFutureSchedule?: (nextVisibleAt: number) => Promise<void> | void;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `metrics` | `ScheduleMetrics` | Current queue state. |
+| `onNext` | `() => void \| Promise<void>` | Handler used for active, saturated, upcoming-delay, and idle ticks. |
+| `onUpcomingDelayedNext?` | `(upcomingTimeMs: number) => void \| Promise<void>` | Optional handler called when a delayed job is within the profile's maximum tick delay. |
+| `onFutureSchedule?` | `(nextVisibleAt: number) => Promise<void> \| void` | Optional handler for delays longer than the profile's maximum tick delay. |
+
+### `TimingProfileType`
+
+```ts
+type TimingProfileType =
+  | "REALTIME"
+  | "STANDARD"
+  | "RELAXED"
+  | "ULTRA_EFFICIENT"
+  | "BALANCED"
+  | "CUSTOM";
+```
+
+### `TimingProfile`
+
+```ts
+interface TimingProfile {
+    activeTickDelayMs: number;
+    saturatedTickDelayMs: number;
+    idleTickDelayMs?: number;
+    maxNextTickDelayMs: number;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `activeTickDelayMs` | `number` | Delay used when jobs are ready and slots are available. |
+| `saturatedTickDelayMs` | `number` | Delay used when jobs are ready but no slots are available. |
+| `idleTickDelayMs?` | `number` | Delay used when the queue has no ready or delayed jobs. |
+| `maxNextTickDelayMs` | `number` | Maximum delay scheduled directly for an upcoming delayed job. |
+
+***
+
+## Methods
+
+### `registerQueueProfile`
+
+```ts
+registerQueueProfile(queue: string, profileInput: TimingProfileType | TimingProfile): void
+```
+
+Registers a timing profile for a queue.
+
+When `profileInput` is a preset name, the scheduler stores the matching entry from `TIMING_PROFILES`.
+
+`"CUSTOM"` without a custom profile object falls back to `TIMING_PROFILES.STANDARD`.
+
+When `profileInput` is an object, the object is stored as the queue profile.
+
+### `getProfile`
+
+```ts
+getProfile(queue: string): TimingProfile
+```
+
+Returns the timing profile used for a queue.
+
+Resolution order:
+
+1. The queue's `profile` value from the live configuration returned by `config.get("queues")`.
+2. The profile registered through `registerQueueProfile()`.
+3. `TIMING_PROFILES.STANDARD`.
+
+When the live configuration contains a preset name, the matching profile is returned. `"CUSTOM"` falls back to `TIMING_PROFILES.STANDARD`.
+
+When the live configuration contains an object, that object is returned as the profile.
+
+### `cancel`
+
+```ts
+cancel(queue: string): void
+```
+
+Clears the pending timer for the queue and removes it from the timer registry.
+
+Does nothing when the queue has no pending timer.
+
+### `scheduleNext`
+
+```ts
+scheduleNext(options: ScheduleOptions): void
+```
+
+Cancels any existing timer for the queue and schedules the next callback.
+
+The scheduler selects the delay in this order:
+
+| Condition | Delay |
+| --- | --- |
+| `readyJobs > 0` and `availableSlots > 0` | `profile.activeTickDelayMs` |
+| `readyJobs > 0` and `availableSlots === 0` | `profile.saturatedTickDelayMs` |
+| `delayedJobs > 0` and `nextVisibleAt` is set | Time until `nextVisibleAt`, when within `profile.maxNextTickDelayMs` |
+| No ready or upcoming delayed jobs | `profile.idleTickDelayMs`, when defined |
+
+For upcoming delayed jobs, the delay is calculated as:
+
+```ts
+Math.max(0, nextVisibleAt - Date.now())
+```
+
+When the calculated delay is less than or equal to `profile.maxNextTickDelayMs`, the scheduler calls `onUpcomingDelayedNext(deltaMs)` if provided and schedules `onNext` for that delay.
+
+When the delay exceeds `profile.maxNextTickDelayMs`, the scheduler calls `onFutureSchedule(nextVisibleAt)` if provided and does not create a local timer.
+
+Synchronous errors from `onFutureSchedule` are logged. Rejected promises returned by `onFutureSchedule` are also logged.
+
+No timer is scheduled when no condition matches or when `idleTickDelayMs` is `undefined` or `0`.
+
+### Timer behavior
+
+Timer delays are clamped between `0` and `2_147_483_647` milliseconds.
+
+A clamped delay of `0` schedules the callback with `setTimeout(callback)`.
+
+When a timer fires, the scheduler removes the queue's timer entry before invoking the callback.

@@ -1,0 +1,224 @@
+---
+title: PostgresQueueRepository
+description: API reference for the Postgres-backed queue repository.
+---
+
+## `PostgresQueueRepository`
+
+Extends `BaseQueueRepository`.
+
+Implements queue coordination through Postgres tables and database functions.
+
+### Constructor
+
+```ts
+new PostgresQueueRepository(driver: PostgresDriver)
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `driver` | `PostgresDriver` | Postgres driver used for all repository operations. |
+
+### Requirements
+
+The driver must have a key prefix before prefixed operations are used. Set it with `PostgresDriver.setKeyPrefix()`.
+
+If `driver.prefix` is missing, the repository throws when accessing a prefixed key.
+
+### `IBatchCandidate`
+
+```ts
+interface IBatchCandidate {
+    workerId: string;
+}
+```
+
+---
+
+## Methods
+
+### `registerWorker`
+
+```ts
+registerWorker(
+    queue: string,
+    candidateBatches: IBatchCandidate[],
+    concurrency: number,
+    globalMaxConcurrency?: number,
+): Promise<string[]>
+```
+
+Calls `pulsar.register_workers()` with the queue registry key, global registry key, concurrency limit, global concurrency limit, worker TTL, and candidate worker IDs.
+
+Returns an empty array when no candidates are provided.
+
+An infinite global concurrency limit is passed to Postgres as `2147483647`.
+
+Returns the granted worker IDs.
+
+### `deregisterWorker`
+
+```ts
+deregisterWorker(workerId: string, queue: string): Promise<void>
+```
+
+Deletes the worker entry from both the queue registry and the global registry.
+
+Does nothing when `workerId` is empty.
+
+### `resetAllocatedWorkerSlots`
+
+```ts
+resetAllocatedWorkerSlots(queue: string): Promise<void>
+```
+
+Deletes all worker entries for the queue registry and removes corresponding global registry entries.
+
+### `getActiveWorkersCount`
+
+```ts
+getActiveWorkersCount(queue: string): Promise<number>
+```
+
+Returns the number of unexpired worker entries for the queue.
+
+### `getGlobalActiveWorkersCount`
+
+```ts
+getGlobalActiveWorkersCount(): Promise<number>
+```
+
+Returns the number of unexpired entries in the global worker registry.
+
+### `setFutureSchedule`
+
+```ts
+setFutureSchedule(queue: string, scheduleAt: string): Promise<void>
+```
+
+Stores the queue's next scheduled execution time in `pulsar.queue_cache`.
+
+The entry does not expire. Existing values are replaced.
+
+### `claimGlobalJobBudget`
+
+```ts
+claimGlobalJobBudget(requested: number, maxGlobalJobsPerTick: number): Promise<{
+    granted: number;
+    window: string;
+}>
+```
+
+Returns the full requested amount when `maxGlobalJobsPerTick` is infinite or less than or equal to zero.
+
+Otherwise, the method runs inside a transaction with an advisory lock scoped to the budget prefix.
+
+The budget window is based on the current database second and expires after two seconds. Expired budget entries are removed before the current usage is read.
+
+Returns the granted count and the current window identifier.
+
+### `refundGlobalJobBudget`
+
+```ts
+refundGlobalJobBudget(amount: number, window: string): Promise<void>
+```
+
+Subtracts `amount` from the stored usage for the specified window without allowing the value to fall below zero.
+
+Does nothing when `amount` is less than or equal to zero.
+
+### `acquireQueueLock`
+
+```ts
+acquireQueueLock(
+    lockKey: string,
+    ownerId: string,
+    ttlMs: number,
+): Promise<boolean>
+```
+
+Inserts or updates a queue lock entry.
+
+The lock is granted when no entry exists, the existing entry has expired, or the existing owner matches `ownerId`.
+
+Returns `true` when the lock is acquired.
+
+### `releaseQueueLock`
+
+```ts
+releaseQueueLock(lockKey: string, ownerId: string): Promise<boolean>
+```
+
+Deletes the lock entry only when it is owned by `ownerId` and has not expired.
+
+Returns `true` when one entry is deleted.
+
+### `claimWakeup`
+
+```ts
+claimWakeup(
+    queue: string,
+    targetMs: number,
+    ttlMs: number,
+): Promise<boolean>
+```
+
+Claims the queue wakeup entry using the supplied target time and TTL.
+
+The claim succeeds when the current entry has expired, its target time is not in the future, or the new target is earlier than the stored target.
+
+Returns `true` when the wakeup claim is written.
+
+### `clearWakeup`
+
+```ts
+clearWakeup(queue: string): Promise<void>
+```
+
+Deletes the wakeup entry for the queue.
+
+### `evaluateDeadRun`
+
+```ts
+evaluateDeadRun(
+    queueName: string,
+    poolerType: "interval-driven-pooler" | "event-driven-pooler",
+    totalJobs: number,
+    continuationOwnerId: string,
+    dispatchTtlMs?: number,
+    idpLockKey?: string,
+    edpLockPrefix?: string,
+): Promise<boolean>
+```
+
+Runs inside a transaction with an advisory lock scoped to the queue.
+
+For `"interval-driven-pooler"`, continuation is allowed when the interval lock is absent or held by `continuationOwnerId`.
+
+For `"event-driven-pooler"`, continuation is denied when no jobs exist, another owner holds the queue lock, or a dispatch is already pending. When no lock or pending marker exists, the method creates a pending marker and allows continuation.
+
+Returns `true` only when the evaluated reason is `"ALLOWED"`.
+
+Defaults:
+
+| Parameter | Default |
+| --- | --- |
+| `dispatchTtlMs` | `15000` |
+| `idpLockKey` | `"lock:idp"` |
+| `edpLockPrefix` | `"lock:edp:"` |
+
+### `clearDispatchPending`
+
+```ts
+clearDispatchPending(lockKey: string): Promise<void>
+```
+
+Deletes the pending dispatch marker associated with the lock key.
+
+### `getStopSignal`
+
+```ts
+getStopSignal(): Promise<boolean>
+```
+
+Always returns `false`.

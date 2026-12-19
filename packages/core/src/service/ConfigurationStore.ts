@@ -68,7 +68,8 @@ export class ConfigurationStore {
                     idleTimingProfile : 'RELAXED'
                 },
                 interventionPolicy : engineInterventionPolicy,
-                ...q
+                ...q,
+                profile: q.profile ?? "STANDARD",
             }))
         } as EngineConfig;
 

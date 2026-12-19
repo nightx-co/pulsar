@@ -1,0 +1,133 @@
+---
+title: TickService
+description: API reference for tick execution, worker batch selection, slot registration, and transport dispatch.
+---
+
+## `TickService`
+
+Executes a queue tick by reading candidate jobs, registering worker slots, and dispatching batches through the transport layer.
+
+### Constructor
+
+```ts
+new TickService(options: ITick)
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `options.queue` | `QueueService` | Queue service used to read messages. |
+| `options.storage` | `PulsarUnifiedStorage` | Storage layer used for worker and budget operations. |
+| `options.swarmManager` | `SwarmManager` | Provides global concurrency and job-budget limits. |
+| `options.unifiedTransportManager` | `UnifiedTransportManager` | Dispatches worker batches. |
+
+The constructor stores the dependencies and creates a process identifier from the first 12 characters of `crypto.randomUUID()`.
+
+The internal batch sequence starts at `0`.
+
+***
+
+## Types
+
+### `IBatchCandidate`
+
+```ts
+interface IBatchCandidate {
+    workerId: string;
+    batch: QueueMessage[];
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `workerId` | `string` | Identifier assigned to the candidate batch. |
+| `batch` | `QueueMessage[]` | Messages assigned to the worker. |
+
+### `ITick`
+
+```ts
+interface ITick {
+    storage: PulsarUnifiedStorage;
+    queue: QueueService;
+    swarmManager: SwarmManager;
+    unifiedTransportManager: UnifiedTransportManager;
+}
+```
+
+Constructor dependency object for `TickService`.
+
+***
+
+## Public methods
+
+### `run`
+
+```ts
+run(
+    queueConfig: EngineQueuesConfig,
+    maxGlobalSlotsAllowed: number,
+): Promise<void>
+```
+
+Executes one tick for the specified queue.
+
+The method reads `concurrency` and `queue` from `queueConfig`, then requests candidate batches through the internal batch selection flow.
+
+When no candidate batches are produced:
+
+- Calls `ExecutionProfileSwitcherFSM.handleEmptyTick(queueConfig)`.
+- Logs an empty-tick warning.
+- Returns without registering workers or dispatching jobs.
+
+When candidates exist:
+
+- Calls `ExecutionProfileSwitcherFSM.handleActiveTick(queueConfig)`.
+- Registers candidate workers with the queue concurrency and the global concurrency limit from `swarmManager`.
+- Refunds the global job budget for candidate batches that did not receive a worker slot.
+- Returns without dispatching when no worker IDs are granted.
+- Dispatches all granted batches through `spawnWorkers()`.
+
+The method does not return a value.
+
+***
+
+## Internal behavior
+
+### Candidate batch selection
+
+Candidate batches are created through the private `getCandidatesBatch()` method.
+
+The selection flow is:
+
+1. Read the active worker count for the queue.
+2. Calculate local available slots as `concurrency - activeWorkersCount`, clamped to a minimum of `0`.
+3. Clamp local slots by `maxGlobalSlotsAllowed`.
+4. Calculate capacity as `effectiveSlots * n`.
+5. Use `maxJobsPerTick` as the local job limit when it is defined and greater than `0`; otherwise use `Infinity`.
+6. Request a global job budget for the smaller of capacity and the local job limit.
+7. Read messages with `queue.read(queue, sleep ?? 1, maxToFetch)`.
+8. Refund unused budget when fewer jobs are read than granted.
+9. Split the selected jobs into batches of `n`.
+10. Assign each batch a worker ID in this format:
+
+```ts
+w_${PROCESS_ID}_${timestamp}_${globalSequence++}
+```
+
+The timestamp is captured once per batch-selection call.
+
+When no slots, jobs, or budget are available, the method returns an empty batch array.
+
+### Worker dispatch
+
+Granted candidate batches are passed to `unifiedTransportManager.dispatchToNetwork()` with:
+
+```ts
+{
+  batch,
+  worker_id: workerId,
+}
+```
+
+All dispatches run through `Promise.allSettled()`.
+
+`run()` waits for every dispatch to settle, but it does not inspect rejected results.
