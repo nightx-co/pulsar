@@ -1,0 +1,210 @@
+---
+title: PostgresEngineOperationRepository
+description: API reference for Postgres engine operations, restarts, configuration sync, and database event subscriptions.
+---
+
+## `PostgresEngineOperationRepository`
+
+Implements `IPulsarPostgresEngineOperationRepository`.
+
+Provides Postgres-backed operations for engine restarts, fencing tokens, configuration synchronization, database event subscriptions, and polling queue entries.
+
+### Constructor
+
+```ts
+new PostgresEngineOperationRepository(driver: PostgresDriver)
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `driver` | `PostgresDriver` | Connected Postgres driver used for all queries. |
+
+The repository obtains its SQL client through `driver.getNativeClient()`.
+
+---
+
+## `IPulsarPostgresEngineOperationRepository`
+
+```ts
+interface IPulsarPostgresEngineOperationRepository {
+  addRestart(queues: EngineQueuesConfig[]) : Promise<void>;
+  deleteRestart(queue: string) : Promise<void>;
+  checkFencingTokenValidity(queue: string, token: string | number):  Promise<boolean>;
+  verifyAndSyncConfiguration(
+    host: string,
+    instanceId: string,
+    url: string,
+    configurations: IConfigurationObject,
+  ): Promise<IConfigSyncResult>;
+  subscribeToDatabaseEvents<T>(channel: string, onEvent: (event: T) => Promise<void>, onListen?: () => void) : Promise<void>;
+  unsubscribeFromDatabaseEvents(channel: string) : Promise<void>;
+  unsubscribeAllDatabaseEvents() : Promise<void>;
+  getPollingQueueEntries(queueName: string, limit: number) : Promise<IPoolQueueEntry[]>;
+  deletePollingQueueEntry(id: number) : Promise<void>;
+}
+```
+
+The class also exposes `updateRestartOwnership()` and `pingHealthCheck()`.
+
+---
+
+## `IPoolQueueEntry`
+
+```ts
+interface IPoolQueueEntry {
+    id: number;
+    queue: string;
+    payload: {
+        queue_name: string;
+        fencing_token: number;
+        execution_at: string;
+    };
+    created_at: string;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `id` | `number` | Entry identifier. |
+| `queue` | `string` | Queue name associated with the entry. |
+| `payload` | `object` | Polling payload. |
+| `payload.queue_name` | `string` | Queue name stored in the payload. |
+| `payload.fencing_token` | `number` | Fencing token stored in the payload. |
+| `payload.execution_at` | `string` | Scheduled execution timestamp. |
+| `created_at` | `string` | Entry creation timestamp. |
+
+---
+
+## Methods
+
+### `addRestart`
+
+```ts
+addRestart(queues: EngineQueuesConfig[]): Promise<void>
+```
+
+Returns immediately when `queues` is empty.
+
+When at least one queue uses `"interval-driven-pooler"`, the method clears `pulsar.pulsar_restart` and inserts a global `"interval-driven-pooler"` restart entry.
+
+Each `"event-driven-pooler"` queue receives its own restart entry. Existing entries are updated through `ON CONFLICT`.
+
+### `updateRestartOwnership`
+
+```ts
+updateRestartOwnership(queue: string | null, owner: string): Promise<void>
+```
+
+Updates the `owner` column for the specified queue.
+
+When `queue` is `null`, the target queue name is `"__GLOBAL__"`.
+
+### `deleteRestart`
+
+```ts
+deleteRestart(queue: string | "__GLOBAL__"): Promise<void>
+```
+
+Deletes restart entries where `queue_name` matches `queue` or `"__GLOBAL__"`.
+
+### `pingHealthCheck`
+
+```ts
+pingHealthCheck(): Promise<void>
+```
+
+Upserts the row with `id = 1` in `pulsar.health_check` and updates `last_health_checked_at` to the current database time.
+
+### `checkFencingTokenValidity`
+
+```ts
+checkFencingTokenValidity(queue: string, token: string | number): Promise<boolean>
+```
+
+Validates a fencing token against `pulsar.queue_locks`.
+
+Numeric strings are converted to numbers. Returns `false` when the token is not a non-negative integer.
+
+When valid, the method updates `last_valid_token` if the token matches `fencing_token` and is greater than or equal to the previous valid token. Returns `true` only when the update succeeds.
+
+### `verifyAndSyncConfiguration`
+
+```ts
+verifyAndSyncConfiguration(
+    host: "PULSAR_STANDALONE" | "NEBULA_CLUSTER",
+    instanceId: string,
+    url: string,
+    configurations: IConfigurationObject,
+): Promise<IConfigSyncResult>
+```
+
+Runs inside a Postgres transaction.
+
+The method inserts or updates the instance record in `pulsar.meta`. An update occurs only when the configuration hash changes.
+
+Returns an `IConfigSyncResult` containing:
+
+| Property | Description |
+| --- | --- |
+| `isChanged` | Whether the stored configuration changed. |
+| `isNew` | Whether the instance record did not exist. |
+| `oldConfigurations` | Previous configuration, when available. |
+| `delta` | Computed configuration delta when an existing configuration changed. |
+
+When the configuration is new or changed, the method synchronizes event-driven queue triggers for the instance.
+
+### `subscribeToDatabaseEvents`
+
+```ts
+subscribeToDatabaseEvents<T>(
+    channel: string,
+    onEvent: (event: T) => Promise<void>,
+    onListen?: () => void,
+): Promise<void>
+```
+
+Subscribes to a Postgres `LISTEN` channel.
+
+If the channel already has an active listener, the existing subscription is removed first.
+
+Incoming payloads are parsed as JSON and passed to `onEvent`. Parse and handler errors are logged without rejecting the subscription.
+
+The optional `onListen` callback is passed to the underlying listener.
+
+### `unsubscribeFromDatabaseEvents`
+
+```ts
+unsubscribeFromDatabaseEvents(channel: string): Promise<void>
+```
+
+Calls `unlisten()` for the channel and removes it from the listener registry.
+
+Does nothing when the channel has no active listener. Errors are logged.
+
+### `unsubscribeAllDatabaseEvents`
+
+```ts
+unsubscribeAllDatabaseEvents(): Promise<void>
+```
+
+Unsubscribes from every registered channel in parallel.
+
+### `getPollingQueueEntries`
+
+```ts
+getPollingQueueEntries(queueName: string, limit?: number): Promise<IPoolQueueEntry[]>
+```
+
+Deletes and returns up to `limit` entries from `pulsar.pool_queue_entries` for the specified queue.
+
+Entries are selected in ascending `created_at` order with `FOR UPDATE SKIP LOCKED`. Returned entries are sorted by `created_at` ascending.
+
+Default `limit`: `10`.
+
+### `deletePollingQueueEntry`
+
+```ts
+deletePollingQueueEntry(id: number): Promise<void>
+```
+
+Deletes the polling queue entry with the specified `id`.

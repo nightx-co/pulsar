@@ -48,7 +48,7 @@ export type HttpWorkerOptions = BaseOptions & {
 export type DependentWorkerOptions = BaseOptions & {
     connection : {
         url : string;
-        headers : Record<string, string>
+        headers? : Record<string, string>
     }
 }
 

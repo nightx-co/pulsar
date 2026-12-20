@@ -93,10 +93,10 @@ export class TickService {
 
         this.logger.log(`[Tick] : [${queue}] - Tick Executred. Total Jobs (${candidateBatches.reduce((sum, x) => sum + x.batch.length, 0)})`);        
 
-        await this.spwanWorkers({ candidateBatches, grantedWorkerIds, queueConfig });
+        await this.spawnWorkers({ candidateBatches, grantedWorkerIds, queueConfig });
     }
 
-    private async spwanWorkers({ grantedWorkerIds, candidateBatches, queueConfig : { queue,  } } : ISpwanWorkers) {
+    private async spawnWorkers({ grantedWorkerIds, candidateBatches, queueConfig : { queue,  } } : ISpwanWorkers) {
         if (!grantedWorkerIds?.length) return;
         const grantedSet = new Set(grantedWorkerIds);
 

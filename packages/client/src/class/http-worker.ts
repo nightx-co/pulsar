@@ -69,7 +69,7 @@ export class HttpWorker<T = any> extends BaseWorker<HttpWorkerOptions> {
 
             const jobs = batch.map((job) => new Job(job.msg_id, job.headers, job.message));
 
-            return this.handleProcesses(worker_id, jobs, processor);
+            return await this.handleProcesses(worker_id, jobs, processor);
         }
     }
 

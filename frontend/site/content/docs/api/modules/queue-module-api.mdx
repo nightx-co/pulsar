@@ -1,0 +1,260 @@
+---
+title: QueueService
+description: API reference for queue operations, message lifecycle, HTTP triggers, and queue metrics.
+---
+
+## `QueueService`
+
+> **Internal reference:** `QueueService` is not part of the public package exports. Prefer the documented storage/client APIs unless you are modifying package internals.
+
+Provides Postgres-backed queue operations through PGMQ and Pulsar database functions.
+
+### Constructor
+
+```ts
+new QueueService(storage: PulsarUnifiedStorage)
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `storage` | `PulsarUnifiedStorage` | Storage layer used to obtain the Postgres SQL client. |
+
+The constructor stores `storage.db.getNativeClient()` as the service SQL client.
+
+***
+
+## Types
+
+### `ITriggerURL`
+
+```ts
+interface ITriggerURL {
+    url: string;
+    body?: JSONValue;
+    headers?: Record<string, string>;
+    delaySeconds?: number;
+}
+```
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | `string` | — | HTTP destination URL. |
+| `body?` | `JSONValue` | `{}` | Request body. |
+| `headers?` | `Record<string, string>` | `{ "Content-Type": "application/json" }` | Request headers. |
+| `delaySeconds?` | `number` | `0` | Delay before the request is scheduled. |
+
+### `ISingleQueueMetrics`
+
+```ts
+interface ISingleQueueMetrics {
+    queueName: string;
+    readyJobs: number;
+    delayedJobs: number;
+    total: number;
+    nextVisibleAt: number | null;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `queueName` | `string` | Queue name. |
+| `readyJobs` | `number` | Number of jobs ready for processing. |
+| `delayedJobs` | `number` | Number of delayed jobs. |
+| `total` | `number` | Total job count. |
+| `nextVisibleAt` | `number \| null` | Next visibility timestamp in milliseconds, or `null` when unavailable. |
+
+### `QueueMessage<T>`
+
+```ts
+interface QueueMessage<T = unknown> {
+    msg_id: number;
+    read_ct: number;
+    enqueued_at: Date;
+    vt: Date;
+    message: T;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `msg_id` | `number` | Message identifier. |
+| `read_ct` | `number` | Number of times the message has been read. |
+| `enqueued_at` | `Date` | Time the message was enqueued. |
+| `vt` | `Date` | Visibility timeout timestamp. |
+| `message` | `T` | Message payload. |
+
+***
+
+## Methods
+
+### `triggerUrl`
+
+```ts
+triggerUrl(options: ITriggerURL): Promise<boolean>
+```
+
+Schedules an HTTP `POST` request through `pulsar.schedule_http_request()`.
+
+Returns `true` after the scheduling query completes.
+
+### `send`
+
+```ts
+send<T = unknown>(
+    queue: string,
+    message: T,
+    delaySeconds?: number,
+): Promise<bigint>
+```
+
+Sends a message to a PGMQ queue through `pgmq.send()`.
+
+The message is serialized with `JSON.stringify()` before being cast to `jsonb`.
+
+Default `delaySeconds`: `0`.
+
+Returns the PGMQ message ID.
+
+### `read`
+
+```ts
+read<T = unknown>(
+    queue: string,
+    visibilityTimeout?: number,
+    quantity?: number,
+): Promise<QueueMessage<T>[]>
+```
+
+Reads messages through `pgmq.read()`.
+
+Defaults:
+
+| Parameter | Default |
+| --- | --- |
+| `visibilityTimeout` | `30` |
+| `quantity` | `1` |
+
+Returns the selected messages as `QueueMessage<T>[]`.
+
+### `readFifo`
+
+```ts
+readFifo(
+    queue: string,
+    vt: number,
+    qty: number,
+    strategy?: "rr" | "grouped" | "head",
+): Promise<any[]>
+```
+
+Not implemented. Calling this method throws `Error("FIFO NOT IMPLEMENTED")`.
+
+The declared strategy values are `"rr"`, `"grouped"`, and `"head"`. The default is `"grouped"`.
+
+### `ack`
+
+```ts
+ack(queue: string, messageId: bigint): Promise<boolean>
+```
+
+Deletes a single message through `pgmq.delete()`.
+
+Returns `true` when PGMQ reports that the message was deleted.
+
+### `ackBatch`
+
+```ts
+ackBatch(queue: string, messageIds: number[]): Promise<boolean>
+```
+
+Deletes multiple messages through `pgmq.delete()`.
+
+Returns `true` when `messageIds` is empty.
+
+Otherwise, returns `true` when the delete query returns at least one row.
+
+### `retryBatch`
+
+```ts
+retryBatch(queue: string, messageIds: number[]): Promise<number>
+```
+
+Resets the visibility timeout of each message to `0` through `pgmq.set_vt()`.
+
+Returns `0` when `messageIds` is empty.
+
+Otherwise, returns the number of rows for which `set_vt` is truthy.
+
+### `nackBatch`
+
+```ts
+nackBatch(queue: string, messageIds: number[]): Promise<number>
+```
+
+Archives multiple messages through `pgmq.archive()`.
+
+Returns `0` when `messageIds` is empty.
+
+Otherwise, returns the number of rows returned by the archive query.
+
+### `retry`
+
+```ts
+retry(queue: string, messageId: bigint): Promise<boolean>
+```
+
+Resets a single message's visibility timeout to `0` through `pgmq.set_vt()`.
+
+Returns `true` when PGMQ reports a successful update.
+
+### `delayRetry`
+
+```ts
+delayRetry(
+    queue: string,
+    messageId: bigint,
+    seconds: number,
+): Promise<boolean>
+```
+
+Sets a message's visibility timeout to the provided number of seconds through `pgmq.set_vt()`.
+
+Returns `true` when PGMQ reports a successful update.
+
+### `getSingleQueueMetrics`
+
+```ts
+getSingleQueueMetrics(queueName: string): Promise<ISingleQueueMetrics | null>
+```
+
+Calls `pulsar.get_single_queue_metrics()` for the specified queue.
+
+Returns `null` when no row is returned or when the query fails.
+
+The returned object maps database columns to camelCase fields.
+
+### `getAllQueueMetrics`
+
+```ts
+getAllQueueMetrics(): Promise<
+    Array<{
+        queue_name: string;
+        ready_jobs: number;
+        delayed_jobs: number;
+        total: number;
+        next_visible_at: number;
+    }>
+>
+```
+
+Calls `pgmq.get_queue_metrics()` and returns metrics for all queues.
+
+Numeric fields are converted to numbers.
+
+### `closeQueue`
+
+```ts
+closeQueue(): Promise<void>
+```
+
+Calls `end()` on the SQL client stored by the service.

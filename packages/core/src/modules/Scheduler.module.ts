@@ -110,7 +110,17 @@ export class Scheduler {
 
             // Long delay handing over to external Redis/Trigger safety nets
             if (onFutureSchedule) {
-                onFutureSchedule(nextVisibleAt);
+                const onError = (err : unknown) => console.error(`Scheduler error setting long delay for ${queue}:`, err);
+
+                try {
+                    const result = onFutureSchedule(nextVisibleAt);
+                    if (result && typeof (result as Promise<unknown>).catch === "function") {
+                        (result as Promise<unknown>).catch(onError);
+                    }
+                }
+                catch (err) {
+                    onError(err);
+                }
             }
             return;
         }

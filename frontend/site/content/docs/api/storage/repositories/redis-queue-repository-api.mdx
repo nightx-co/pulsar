@@ -1,0 +1,217 @@
+---
+title: RedisQueueRepository
+description: API reference for the Redis-backed queue repository.
+---
+
+## `RedisQueueRepository`
+
+Extends `BaseQueueRepository`.
+
+Implements queue coordination with Redis and Lua scripts.
+
+### Constructor
+
+```ts
+new RedisQueueRepository(driver: RedisDriver)
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `driver` | `RedisDriver` | Redis driver used for all repository operations. |
+
+The repository reads the active protocol from `driver.options.protocol` and supports both `"tcp"` and `"http"`.
+
+### Requirements
+
+The driver must have a key prefix before prefixed operations are used. Set it with `RedisDriver.setKeyPrefix()`.
+
+If `driver.prefix` is missing, the repository throws when accessing a prefixed key.
+
+### `IBatchCandidate`
+
+```ts
+interface IBatchCandidate {
+    workerId: string;
+    batch : QueueMessage[];
+}
+```
+
+---
+
+## Methods
+
+### `registerWorker`
+
+```ts
+registerWorker(
+    queue: string,
+    candidateBatches: IBatchCandidate[],
+    concurrency: number,
+    globalMaxConcurrency?: number,
+): Promise<string[]>
+```
+
+Executes the worker registration Lua script with the queue registry key, global registry key, concurrency limit, global limit, current timestamp, worker TTL, and candidate worker IDs.
+
+An infinite global concurrency limit is passed as `999999999`.
+
+Returns the granted worker IDs, or an empty array when the script returns no values.
+
+### `deregisterWorker`
+
+```ts
+deregisterWorker(workerId: string, queue: string): Promise<void>
+```
+
+Removes the worker from the queue registry and global registry through a Redis pipeline.
+
+Does nothing when `workerId` is empty.
+
+### `resetAllocatedWorkerSlots`
+
+```ts
+resetAllocatedWorkerSlots(queue: string): Promise<void>
+```
+
+Executes the worker reset Lua script for the queue registry and global registry.
+
+### `getActiveWorkersCount`
+
+```ts
+getActiveWorkersCount(queue: string): Promise<number>
+```
+
+Executes the active worker count script for the queue registry.
+
+Returns the count as a number.
+
+### `getGlobalActiveWorkersCount`
+
+```ts
+getGlobalActiveWorkersCount(): Promise<number>
+```
+
+Executes the active worker count script for the global registry.
+
+Returns the count as a number.
+
+### `setFutureSchedule`
+
+```ts
+setFutureSchedule(queue: string, scheduleAt: string): Promise<void>
+```
+
+Stores the queue's next scheduled execution time with a Redis `SET`.
+
+### `claimGlobalJobBudget`
+
+```ts
+claimGlobalJobBudget(requested: number, maxGlobalJobsPerTick: number): Promise<{
+    granted: number;
+    window: string;
+}>
+```
+
+Returns the full requested amount when `maxGlobalJobsPerTick` is infinite or less than or equal to zero.
+
+Otherwise, executes the global budget Lua script and returns the granted job count and window identifier.
+
+### `refundGlobalJobBudget`
+
+```ts
+refundGlobalJobBudget(amount: number, window: string): Promise<void>
+```
+
+Executes the refund Lua script for the specified budget window.
+
+Does nothing when `amount` is less than or equal to zero or `window` is empty.
+
+### `acquireQueueLock`
+
+```ts
+acquireQueueLock(
+    lockKey: string,
+    ownerId: string,
+    ttlMs: number,
+): Promise<boolean>
+```
+
+Executes the queue lock acquisition script.
+
+Returns `true` when the script result is truthy.
+
+### `releaseQueueLock`
+
+```ts
+releaseQueueLock(lockKey: string, ownerId: string): Promise<boolean>
+```
+
+Executes the queue lock release script.
+
+Returns `true` when the script returns `1`.
+
+### `claimWakeup`
+
+```ts
+claimWakeup(
+    queue: string,
+    targetMs: number,
+    ttlMs: number,
+): Promise<boolean>
+```
+
+Executes the wakeup claim script with the target time, TTL, and current timestamp.
+
+Returns `true` when the script returns `1`.
+
+### `clearWakeup`
+
+```ts
+clearWakeup(queue: string): Promise<void>
+```
+
+Executes the wakeup clear script for the queue.
+
+### `evaluateDeadRun`
+
+```ts
+evaluateDeadRun(
+    queueName: string,
+    poolerType: "interval-driven-pooler" | "event-driven-pooler",
+    totalJobs: number,
+    continuationOwnerId: string,
+    dispatchTtlMs?: number,
+    idpLockKey?: string,
+    edpLockPrefix?: string,
+): Promise<boolean>
+```
+
+Executes the dead-run evaluation script with the interval lock key, event-driven lock prefix, queue name, pooler type, job count, continuation owner, and dispatch TTL.
+
+Returns `true` only when the script result is `"ALLOWED"`.
+
+Defaults:
+
+| Parameter | Default |
+| --- | --- |
+| `dispatchTtlMs` | `15000` |
+| `idpLockKey` | `"lock:idp"` |
+| `edpLockPrefix` | `"lock:edp:"` |
+
+### `clearDispatchPending`
+
+```ts
+clearDispatchPending(lockKey: string): Promise<void>
+```
+
+Deletes the pending dispatch key associated with the lock key.
+
+### `getStopSignal`
+
+```ts
+getStopSignal(queue: string): Promise<boolean>
+```
+
+Executes the stop signal script for the queue.
+
+Returns `true` when the script returns `1`.

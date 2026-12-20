@@ -1,0 +1,58 @@
+---
+title: HttpWorker (HTTP)
+description: Serverless and edge consumer processing incoming HTTP requests.
+---
+
+`HttpWorker` processes dispatched jobs over HTTP via `handle(request, processor)` for serverless and edge environments where persistent WebSocket connections are impractical.
+
+## How It Works
+
+- Does not require `wsConnectionString`; `storage` (`PulsarUnifiedStorage`) and `apiKey` are required, while `concurrency` defaults to `1`.
+- Does not require `wsConnectionString`, but still requires `storage` (`PulsarUnifiedStorage`), `apiKey`, and `concurrency`.
+- Runs job processing inside `worker.handle(request, async (job, index) => { ... })` using `job.ack(true)` or `job.ack(false)`.
+- In edge and serverless runtimes that support background execution (`waitUntil`), schedule `worker.handle(...)` in the background so the HTTP response is not blocked.
+- Always return HTTP status `200` from the HTTP handler—even when application-level processing encounters an error—so the Pulsar dispatch lifecycle completes cleanly.
+
+```typescript
+import {
+    PostgresDriver,
+    RedisDriver,
+    PulsarUnifiedStorage,
+    HttpWorker,
+} from "@nightx.co/pulsar-client";
+
+const postgresDriver = new PostgresDriver({
+    connectionString: process.env.DATABASE_URL!,
+    connectionProtocol: "tcp",
+});
+
+const cacheStorage = new RedisDriver({
+    protocol: "tcp",
+    connectionString: process.env.REDIS_URL!,
+});
+
+const unifiedStorage = new PulsarUnifiedStorage({
+    cache: cacheStorage,
+    db: postgresDriver,
+    strategy: "AUTO",
+});
+
+const worker = new HttpWorker("orders", {
+    storage: unifiedStorage,
+    concurrency: 5,
+    apiKey: process.env.PULSAR_API_KEY!
+});
+
+export default {
+    async fetch(request : Request, _env : unknown, ctx : ExecutionContext) {
+        ctx.waitUntil(
+            worker.handle(request, async (job) => {
+                await job.ack(true);
+            })
+        );
+
+        return Response.json({ success: true }, { status: 200 });
+    }
+}
+
+```

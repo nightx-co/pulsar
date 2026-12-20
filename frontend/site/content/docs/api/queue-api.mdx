@@ -1,0 +1,316 @@
+---
+title: Queue
+description: Reference for createQueue, queue configuration types, timing profiles, consumers, JobContext, and PGMQ reads.
+---
+
+## `createQueue`
+
+Creates a `QueueModule` from a queue configuration and a consumer configuration. The `queue` field is injected into the consumer automatically.
+
+```ts
+export function createQueue(config: CreateQueueConfig): QueueModule;
+```
+
+### Parameters
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `config` | `CreateQueueConfig` | Queue configuration plus a consumer configuration without `queue`. |
+
+### Returns
+
+`QueueModule`
+
+***
+
+## `CreateQueueConfig`
+
+```ts
+type CreateQueueConfig = EngineQueuesConfig & {
+    consumer: EngineConsumerConfigWithoutQueue;
+};
+```
+
+`EngineConsumerConfigWithoutQueue` is each variant of `EngineConsumerConfig` with `queue` removed through `DistributiveOmit`.
+
+***
+
+## `QueueModule`
+
+```ts
+export type QueueModule = EngineQueuesConfig & {
+    consumer: EngineConsumerConfig;
+};
+```
+
+The returned `consumer.queue` is set to `config.queue`.
+
+***
+
+## `EngineQueuesConfig`
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `queue` | `string` | — | Queue identifier. Also assigned to `consumer.queue` by `createQueue`. |
+| `type` | `"STANDARD"` | — | Queue type. |
+| `profile` | `TimingProfileType \| TimingProfile` | `"STANDARD"` | Execution cadence and polling intervals. Accepts a preset or a custom timing profile. |
+| `pooler` | `EnginePoolingMode` | `"interval-driven-pooler"` | Controls how the queue retrieves work from storage. |
+| `concurrency` | `number` | — | Maximum number of concurrent workers for the queue. |
+| `n` | `number` | — | Number of jobs assigned to each worker batch. |
+| `maxJobsPerTick?` | `number` | — | Maximum number of jobs fetched in one tick. When `concurrency * n` exceeds this value, active workers are scaled down. |
+| `cycleTickLimit?` | `number` | `10` | Tick budget allocated to the isolate. The execution cycle is marked complete when this limit is reached. |
+| `sleep?` | `number` | `10` in `read()` | Visibility timeout passed to `pgmq.read`. Controls how long a read message remains hidden before redelivery. |
+| `stateTransitionPolicy?` | `StateTransitionPolicy` | — | Rules for switching between active and idle queue timing profiles. |
+| `interventionPolicy?` | `"tick" \| "cycle" \| "inherit"` | `"inherit"` | Determines when external cancellation or stop signals are evaluated. |
+
+### `stateTransitionPolicy`
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled?` | `boolean` | `true` | Enables automatic state switching for the queue. |
+| `idleThresholdTicks?` | `number` | `10` | Consecutive empty ticks required before entering idle mode. |
+| `idleTimingProfile?` | `TimingProfileType \| TimingProfile` | `"RELAXED"` | Timing profile applied in idle mode. Accepts `"RELAXED"`, `"ULTRA_EFFICIENT"`, or a custom profile. `maxTimerMs` is ignored. |
+
+When a queue remains inactive, it transitions to the configured idle profile. When new jobs are detected, it returns to its active timing profile.
+
+### `interventionPolicy`
+
+| Value | Description |
+| --- | --- |
+| `"tick"` | Evaluates the stop signal on every tick. |
+| `"cycle"` | Evaluates the stop signal after a batch cycle completes. |
+| `"inherit"` | Uses the global engine configuration. |
+
+### Constraints
+
+`concurrency` increases parallel connections, I/O operations, and contention on the database and storage layer.
+
+`cycleTickLimit` should not exceed `20` per queue. Higher values keep execution bound to the same serverless instance and increase the risk of exceeding platform execution timeouts.
+
+***
+
+## `EnginePoolingMode`
+
+```ts
+export type EnginePoolingMode = | "interval-driven-pooler" | "event-driven-pooler";
+```
+
+| Value | Description |
+| --- | --- |
+| `"interval-driven-pooler"` | Processes steady background workloads at fixed intervals. |
+| `"event-driven-pooler"` | Processes sporadic or bursty jobs on demand and avoids idle execution costs. |
+
+- [Interval-driven pooler](../core-concepts/interval-driven-pooler.mdx)
+- [Event-driven pooler](../core-concepts/event-driven-pooler.mdx)
+
+***
+
+## `EngineConsumerConfig`
+
+A discriminated union keyed by `type`.
+
+### HTTP consumer
+
+```ts
+{
+    type: "http";
+    queue: string;
+    url: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    optimizePayload?: boolean;
+}
+```
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `type` | `"http"` | — | Consumer type. |
+| `queue` | `string` | — | Queue identifier. Injected by `createQueue`. |
+| `url` | `string` | — | Destination URL. |
+| `headers?` | `Record<string, string>` | — | Request headers. |
+| `timeoutMs?` | `number` | — | Request timeout in milliseconds. |
+| `optimizePayload?` | `boolean` | `true` | Enables MessagePack payload optimization. Not compatible with FaaS environments that read or modify raw request bytes before the handler runs. |
+
+### Socket consumer
+
+```ts
+{
+    type: "socket";
+    queue: string;
+    optimizePayload?: boolean;
+}
+```
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `type` | `"socket"` | — | Consumer type. |
+| `queue` | `string` | — | Queue identifier. Injected by `createQueue`. |
+| `optimizePayload?` | `boolean` | `true` | Enables MessagePack payload optimization. Same FaaS limitation as the HTTP consumer. |
+
+### Callback consumer
+
+```ts
+{
+    type: "callback";
+    queue: string;
+    handler(job: JobContext): Promise<void>;
+    optimizePayload?: boolean;
+}
+```
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `type` | `"callback"` | — | Consumer type. |
+| `queue` | `string` | — | Queue identifier. Injected by `createQueue`. |
+| `handler` | `(job: JobContext) => Promise<void>` | — | Processes the dispatched batch. |
+| `optimizePayload?` | `boolean` | `true` | Enables MessagePack payload optimization. Same FaaS limitation as the HTTP consumer. |
+
+***
+
+## `TimingProfileType`
+
+```ts
+export type TimingProfileType =
+  | "REALTIME"
+  | "STANDARD"
+  | "RELAXED"
+  | "ULTRA_EFFICIENT"
+  | "BALANCED"
+  | "CUSTOM";
+```
+
+***
+
+## `TimingProfile`
+
+```ts
+export interface TimingProfile {
+    activeTickDelayMs: number;
+    saturatedTickDelayMs: number;
+    idleTickDelayMs?: number;
+    maxNextTickDelayMs: number;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `activeTickDelayMs` | `number` | Delay before the next tick when jobs are available and worker slots are free. |
+| `saturatedTickDelayMs` | `number` | Delay before the next tick when jobs are available but all worker slots are occupied. |
+| `idleTickDelayMs?` | `number` | Tick interval used when the queue is empty. |
+| `maxNextTickDelayMs` | `number` | Maximum delay for a scheduled tick before handing off to `onFutureSchedule`. |
+
+***
+
+## `TIMING_PROFILES`
+
+```ts
+export const TIMING_PROFILES: Record<
+    Exclude<TimingProfileType, "CUSTOM">,
+    TimingProfile
+>;
+```
+
+| Profile | `activeTickDelayMs` | `saturatedTickDelayMs` | `idleTickDelayMs` | `maxNextTickDelayMs` |
+| --- | ---: | ---: | ---: | ---: |
+| `REALTIME` | `10` | `100` | `100` | `15000` |
+| `STANDARD` | `1000` | `1000` | `5000` | `60000` |
+| `BALANCED` | `1000` | `2500` | `10000` | `60000` |
+| `RELAXED` | `5000` | `10000` | `20000` | `60000` |
+| `ULTRA_EFFICIENT` | `10000` | `100000` | `120000` | `60000` |
+
+| Profile | Intended workload |
+| --- | --- |
+| `REALTIME` | Latency-sensitive, high-throughput queues such as notifications, order updates, and large burst pipelines. |
+| `STANDARD` | General background jobs such as transactional email, password resets, media generation, and webhooks. |
+| `BALANCED` | Loads that trade some pickup latency for lower database and CPU pressure, such as CRM syncs, indexing, and analytics ingestion. |
+| `RELAXED` | Non-urgent tasks such as exports, digests, cache warming, and bulk backfills. |
+| `ULTRA_EFFICIENT` | Rarely active or idle workloads such as cleanup, archiving, pruning, and billing rollups. |
+
+***
+
+## `JobContext<T = any>`
+
+```ts
+interface JobContext<T = any> {
+    workerId: string;
+    queue: string;
+    payload: T;
+    attempts: number;
+    timestamp: number;
+    autoFree(): Promise<void>;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `workerId` | `string` | Identifier of the worker that picked the batch. Callback consumers must deregister this worker to free the slot. |
+| `queue` | `string` | Queue identifier. |
+| `payload` | `T` | Batch payload. |
+| `attempts` | `number` | Number of attempts made for the job. |
+| `timestamp` | `number` | Job timestamp. |
+| `autoFree` | `() => Promise<void>` | Releases the worker slot for the batch. |
+
+***
+
+## `autoFree()`
+
+Releases the worker slot associated with a `JobContext`.
+
+```ts
+const autoFree = async () => {
+    if (!workerId) return;
+    await this.storage.repository.deregisterWorker(workerId, queue);
+};
+```
+
+When `workerId` is present, `autoFree()` calls `deregisterWorker(workerId, queue)`. When it is absent, the function returns without deregistering.
+
+The function can be awaited or called asynchronously inside a callback consumer handler.
+
+***
+
+## `QueueMessage<T = unknown>`
+
+```ts
+interface QueueMessage<T = unknown> {
+    msg_id: number;
+    read_ct: number;
+    enqueued_at: Date;
+    vt: Date;
+    message: T;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `msg_id` | `number` | Message identifier. |
+| `read_ct` | `number` | Number of times the message has been read. |
+| `enqueued_at` | `Date` | Time the message was enqueued. |
+| `vt` | `Date` | Visibility timeout timestamp. Determines when an unacknowledged message becomes visible again. |
+| `message` | `T` | Message payload. |
+
+***
+
+## `pgmq.read`
+
+```ts
+public async read<T>(
+    queue: string,
+    visibilityTimeout = 30,
+    quantity = 1,
+) : Promise<QueueMessage<T>[]>;
+```
+
+Reads messages through `pgmq.read(queue, visibilityTimeout, quantity)` and returns an array of `QueueMessage<T>`.
+
+### Parameters
+
+| Name | Type | Default | Description |
+| --- | --- | --- | --- |
+| `queue` | `string` | — | Queue identifier. |
+| `visibilityTimeout` | `number` | `30` | Time in seconds before an unacknowledged message becomes visible again. |
+| `quantity` | `number` | `1` | Maximum number of messages to read. |
+
+### Returns
+
+`Promise<QueueMessage<T>[]>`

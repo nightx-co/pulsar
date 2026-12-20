@@ -1,0 +1,12 @@
+{
+  "title": "Worker Configurations",
+  "description": "Consume and process Pulsar jobs across persistent, serverless, edge, and proxy runtimes with matching storage and job acknowledgement.",
+  "root": true,
+  "pages": [
+    "overview",
+    "storage",
+    "worker",
+    "http-worker",
+    "dependent-worker"
+  ]
+}

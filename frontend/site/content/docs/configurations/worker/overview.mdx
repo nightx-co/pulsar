@@ -1,0 +1,16 @@
+---
+title: Overview
+description: Configure maximum parallel worker dispatches for an individual queue.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Pulsar Client SDK provides worker implementations that let applications consume and process jobs dispatched by the Pulsar engine.
+
+The SDK supports persistent Node.js runtimes as well as serverless and edge environments. Depending on where your consumer runs you can choose one of three worker implementations.
+
+- **Worker** is a WebSocket based worker for persistent runtimes.
+- **HttpWorker** is an HTTP based worker for serverless and edge runtimes.
+- **DependentWorker** is an HTTP proxy based worker that delegates job resolution to the Pulsar engine.
+
+Every worker exposes a consistent interface for processing jobs. It can acknowledge execution and resolve jobs after processing.

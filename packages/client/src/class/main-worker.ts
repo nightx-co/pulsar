@@ -31,6 +31,7 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
 
     private async connectToSocket() {
         if (this.isConnected) return;
+        if (this.isShuttingDown) return;
 
         if (this.socket) {
             this.socket.onopen = null;
@@ -39,7 +40,14 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
             this.socket.onerror = null;
             this.socket = null;
         }
-        this.socket = await createSocket(this.options.wsConnectionString);
+        const socket = await createSocket(this.options.wsConnectionString);
+
+        if (this.isShuttingDown) {
+            socket.close(1000, 'SHUTDOWN');
+            return;
+        }
+
+        this.socket = socket;
         this.socket.binaryType = "arraybuffer";
         this.setupSocketListeners();
     }
@@ -64,9 +72,10 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
             await this.onMessage(event);
         }
 
-        socket.onclose = () => {
+        socket.onclose = (e) => {
             if (this.socket !== socket) return;
             this.isConnected = false;
+            if(e.reason == "SHUTDOWN") return;
             this.scheduleReconnect();
         }
 
@@ -84,6 +93,7 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
 
     private scheduleReconnect() {
         if (this.reconnectTimer || this.isConnected) return;
+        if (this.isShuttingDown) return;
         if (this.reconnectAttempts >= this.maxReconnectAttempts) {
             this.logger.error(`[Worker] Max reconnection attempts (${this.maxReconnectAttempts}) reached. Stopping reconnect loop.`);
             return;
@@ -104,6 +114,28 @@ export class Worker<T = any> extends BaseWorker<WorkerOptions> {
 
     public async connect() {
         await this.storage.connect();
+    }
+
+    public async disconnect() {
+        this.isShuttingDown = true;
+        if(this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer?.unref?.();
+            this.reconnectTimer = null;
+        }
+
+        const socket = this.socket;
+        this.socket = null;
+        if (socket) {
+            socket.onopen = null;
+            socket.onmessage = null;
+            socket.onclose = null;
+            socket.onerror = () => {};
+            socket.close(1000, 'SHUTDOWN');
+        }
+
+        await this.gracefulShutdown(30_000);
+        await this.storage.disconnect();
     }
 
     private async onMessage(event : MessageEvent) {

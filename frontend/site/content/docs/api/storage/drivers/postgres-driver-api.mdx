@@ -1,0 +1,115 @@
+---
+title: PostgresDriver
+description: API reference for the Postgres storage driver.
+---
+
+## `PostgresDriver`
+
+Implements `IPulsarDriver` with `type = "database"` and `name = "PostgresDriver"`.
+
+Wraps a `postgres` connection pool.
+
+### Constructor
+
+```ts
+new PostgresDriver(options: PostgresDriverOptions)
+```
+
+Creates a driver instance. The database client is initialized on `connect()`.
+
+### `PostgresDriverOptions`
+
+```ts
+interface PostgresDriverOptions {
+    connectionString: string;
+    connectionProtocol: "tcp" | "transactional" | "session";
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `connectionString` | `string` | PostgreSQL connection string. |
+| `connectionProtocol` | `"tcp" \| "transactional" \| "session"` | Connection protocol label. Defaults to `"TCP"` in connection logs when omitted. |
+
+### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `type` | `"database"` | Driver category. |
+| `name` | `"PostgresDriver"` | Driver name. |
+| `options` | `PostgresDriverOptions` | Options passed to the constructor. |
+| `prefix?` | `string` | Key prefix assigned through `setKeyPrefix()`. |
+
+## Methods
+
+### `setKeyPrefix`
+
+```ts
+setKeyPrefix(instanceId: string): void
+```
+
+Sets `prefix` to the provided instance ID.
+
+### `connect`
+
+```ts
+connect(): Promise<void>
+```
+
+Creates the Postgres client with `prepare: false` and runs `SELECT 1`.
+
+If the query succeeds, the driver logs the active connection. If it fails, the error is logged and rethrown.
+
+Calling `connect()` after a successful connection has no effect. A failed initial health check also leaves the client marked connected, so subsequent calls do not retry.
+
+### `disconnect`
+
+```ts
+disconnect(): Promise<void>
+```
+
+Calls `sql.end()` and marks the driver as disconnected. Has no effect when the driver is already disconnected.
+
+### `healthCheck`
+
+```ts
+healthCheck(): Promise<StorageHealth>
+```
+
+Runs `SELECT 1` against the active pool and measures elapsed time.
+
+Returns `status: "up"` on success. Returns `status: "down"` when the pool is closed or the query fails, with the error message in `details.error`.
+
+### `StorageHealth`
+
+```ts
+interface StorageHealth {
+    status: "up" | "down" | "degraded";
+    latencyMs: number;
+    details?: Record<string, any>;
+}
+```
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `status` | `"up" \| "down" \| "degraded"` | Current driver health. |
+| `latencyMs` | `number` | Health-check duration in milliseconds. |
+| `details?` | `Record<string, any>` | Additional diagnostic data. |
+
+### `getNativeClient`
+
+```ts
+getNativeClient<T = postgres.Sql>(): T
+```
+
+Returns the underlying `postgres.Sql` client.
+
+Throws if the client has not been initialized. Call `connect()` first.
+
+### `close`
+
+```ts
+close(): Promise<void>
+```
+
+Alias for `disconnect()`.

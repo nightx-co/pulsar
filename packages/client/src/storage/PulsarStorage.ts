@@ -40,6 +40,7 @@ export class PulsarUnifiedStorage {
 
     public readonly strategy : StorageStrategy;
     private isConnected : boolean = false;
+    private isDisconnected : boolean = false;
 
     constructor(options : PulsarStorageOptions) {
         this.logger = new LoggerService();
@@ -96,9 +97,12 @@ export class PulsarUnifiedStorage {
         await Promise.all(tasks);
         this.logger.log(`[PulsarStorage] Storage layer active [Strategy: ${this.strategy}]`);
         this.isConnected = true;
+        this.isDisconnected = false;
     }
 
     public async disconnect() {
+        if(this.isDisconnected) return;
+
         this.isConnected = false;
 
         const tasks : Promise<void>[] = [];
@@ -106,6 +110,8 @@ export class PulsarUnifiedStorage {
         if (this.db) tasks.push(this.db.disconnect());
 
         await Promise.all(tasks);
+        
+        this.isDisconnected = true;
     }
 
     public async healthCheck() {

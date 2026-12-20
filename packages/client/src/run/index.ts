@@ -5,6 +5,7 @@ import { RedisDriver } from "../storage/drivers/RedisDriver";
 import { DependentWorker } from "../class/dependent-worker";
 import { HttpWorker } from "../class/http-worker";
 import { Worker } from "../class/main-worker";
+import { shutdownListener } from "../helpers/gracefulShutdown";
 
 const cacheStorage = new RedisDriver({
     protocol : "tcp",
@@ -24,12 +25,14 @@ const unifiedStorage = new PulsarUnifiedStorage ({
 
 const apiKey = 'MMvGnFbCs7gpFaO31SOmvz4b82jEp1SVfoKLUAIIivqGXPoVDDeycjDfdwAOIkwx';
 
-new Worker('q_1',
+const worker =new Worker('q_1',
     async (job) => {
         job.ack(true);
     },
     { storage : unifiedStorage, concurrency : 1, wsConnectionString : 'http://localhost:4501', apiKey, reconnectionDelay : 2000, logger : console }
 )
+
+shutdownListener(worker);
 
 // new Worker('q_6',
 //     async (job) => {
