@@ -33,5 +33,4 @@ const fileCompressorWorker = new Worker("file-compressor-queue",
     sharedOptions
 )
 
-shutdownListener(fileConverterWorker);
-shutdownListener(fileCompressorWorker);
+shutdownListener([fileConverterWorker, fileCompressorWorker]);

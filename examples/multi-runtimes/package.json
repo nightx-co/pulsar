@@ -8,7 +8,7 @@
     ],
     "scripts": {
         "lambda:client": "cd lambda/client && serverless offline start",
-        "lambda:pulsar": "cd lambda/pulsar && serverless offline start",
+        "lambda:pulsar": "cd lambda/pulsar && serverless offline start --host 0.0.0.0",
         "bun:client": "cd bun/client && bun run index.ts",
         "bun:pulsar": "cd bun/pulsar && bun run index.ts",
         "node:client": "cd nodejs/client && npm run dev",
@@ -16,7 +16,7 @@
     },
     "dependencies": {
         "@nightx.co/pulsar": "^1.0.35",
-        "@nightx.co/pulsar-client": "^1.0.19",
+        "@nightx.co/pulsar-client": "^1.0.20",
         "dotenv": "^18.0.9",
         "drizzle-kit": "^0.31.11"
     }

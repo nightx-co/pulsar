@@ -1,16 +1,20 @@
-org: nightx
 service: pulsar-serverless
 
 provider:
     name: aws
     runtime: nodejs20.x
+    timeout: 30
 
 plugins:
     - serverless-offline
 
+custom:
+    serverless-offline:
+        httpPort: 4000
+        lambdaPort: 4002
+
 functions:
     lambda-pulsar-example:
-        port : 3000
         handler: src/index.handler
         events:
         - http:
@@ -18,4 +22,4 @@ functions:
             method: post
         - http:
             path: test
-            method: get
+            method: post

@@ -24,4 +24,5 @@ export const worker = new HttpWorker(queue, {
     apiKey : API_KEY,
     storage : unifiedStorage,
     concurrency : 1,
+    logger : console
 });

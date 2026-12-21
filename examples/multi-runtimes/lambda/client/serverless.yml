@@ -4,6 +4,7 @@ service: pulsar-serverless
 provider:
     name: aws
     runtime: nodejs20.x
+    timeout: 60
 
     apiGateway:
         binaryMediaTypes:

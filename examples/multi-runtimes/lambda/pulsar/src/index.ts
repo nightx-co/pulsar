@@ -3,8 +3,6 @@ import { requestHandler } from "./setup";
 
 export const handler = async (event : APIGatewayProxyEvent) : Promise<APIGatewayProxyResult> => {
     
-    console.log('request recived')
-    
     const responsae = await requestHandler.handle(event as any);
 
     if(responsae) {

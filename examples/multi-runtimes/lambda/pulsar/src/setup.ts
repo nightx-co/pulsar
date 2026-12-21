@@ -1,7 +1,7 @@
 import { Pulsar, PulsarRuntime, createQueue } from "@nightx.co/pulsar";
 import { RedisDriver, PostgresDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
 import { createPulsarRequestHandler } from "@nightx.co/pulsar/server";
-import { PulsarLoggerIntegrations, PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
+import { PulsarLoggerIntegrations } from "@nightx.co/pulsar/integrations";
 
 import { API_KEY, POSTGRESSQL_TCP, REDIS_TCP } from '../../../environment_vars';
 
@@ -19,8 +19,9 @@ const Queue5 = createQueue({
     stateTransitionPolicy : { enabled : false },
     consumer : {
         type : "http",
-        url : "http://host.docker.internal:9999/client",
-        headers : { "Authorization": `Bearer SUPABASE_ANON_KEY}` }
+        url : "http://localhost:3000/dev",
+        headers : { "Authorization": `Bearer SUPABASE_ANON_KEY}` },
+        optimizePayload : false
     }
 })
 
@@ -37,10 +38,10 @@ const postgresDriver = new PostgresDriver({
 const unifiedStorage = new PulsarUnifiedStorage({
     cache : cacheStorage,
     db : postgresDriver,
-    strategy : "REDIS_CACHE",
+    strategy : "AUTO",
 })
 
-const instanceId = 'eu-central-1';
+const instanceId = 'serverless-lambda-instance-1';
 const apiKey = API_KEY;
 
 const getEngine = (instanceId : string) : Pulsar => {
@@ -58,7 +59,7 @@ const getEngine = (instanceId : string) : Pulsar => {
             globalMaxJobsPerTick : 100_000,
         },
         engine : {
-            selfURL : "http://host.docker.internal:9999/pulsar",
+            selfURL : "http://host.docker.internal:4000/dev/test",
             selfInvocationMethod : "auto_using_pgnet",
             selfInvocationIntervalSec : 5,
             selfRestartIntervalSec : 60,
@@ -66,7 +67,7 @@ const getEngine = (instanceId : string) : Pulsar => {
             cycleTickLimit : 1000,
             tickConcurrency : "sequential"
         },
-        integrations : [PulsarLoggerIntegrations, PulsarEventsIntegrations],
+        integrations : [PulsarLoggerIntegrations],
         logger : console
     })
 }
