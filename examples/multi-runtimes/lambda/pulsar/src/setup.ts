@@ -13,17 +13,16 @@ const Queue5 = createQueue({
     maxJobsPerTick : 10_0000,
     n: 10,
     sleep: 10,
-    profile: "REALTIME",
+    profile: "STANDARD",
     pooler : "interval-driven-pooler",
     interventionPolicy : "inherit",
     stateTransitionPolicy : { enabled : false },
-    deadLetterQueue : "dlq_q_1",
     consumer : {
         type : "http",
         url : "http://host.docker.internal:9999/client",
         headers : { "Authorization": `Bearer SUPABASE_ANON_KEY}` }
     }
-});
+})
 
 const cacheStorage = new RedisDriver({
     protocol : "tcp",
@@ -68,12 +67,7 @@ const getEngine = (instanceId : string) : Pulsar => {
             tickConcurrency : "sequential"
         },
         integrations : [PulsarLoggerIntegrations, PulsarEventsIntegrations],
-        logger : {
-            log : console.log,
-            error : console.error,
-            warn : console.warn,
-            debug : console.debug,
-        }
+        logger : console
     })
 }
 

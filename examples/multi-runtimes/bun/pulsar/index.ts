@@ -1,7 +1,6 @@
-import { EventTriggerStrategy, Pulsar, PulsarRuntime } from "@nightx.co/pulsar";
-import { PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
+import { EventTriggerStrategy, Pulsar, PulsarRuntime, shutdownListener } from "@nightx.co/pulsar";
 import { RedisDriver, PostgresDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
-import { Queue5 } from "./Queues";
+import { fileCompressorQueue, fileConverterQueue } from "./Queues";
 import { POSTGRESSQL_TCP, REDIS_TCP, API_KEY } from "../../environment_vars";
 
 const cacheStorage = new RedisDriver({
@@ -17,17 +16,20 @@ const postgresDriver = new PostgresDriver({
 const unifiedStorage = new PulsarUnifiedStorage({
     cache : cacheStorage,
     db : postgresDriver,
-    strategy : "REDIS_CACHE",
+    strategy : "AUTO",
 })
 
-const instanceId = 'eu-central-1';
+const instanceId = 'persistent-instance-bun';
 
 const engine = new Pulsar({
     runtime : PulsarRuntime.PERSISTENT,
     instanceId : instanceId,
     apiKey : API_KEY,
     storage : unifiedStorage,
-    queues : [ Queue5 ],
+    queues : [
+        fileConverterQueue,
+        fileCompressorQueue
+    ],
     swarmConfig : {
         maxGlobalConcurrency : 1000,
         globalMaxJobsPerTick : 100_000,
@@ -39,25 +41,16 @@ const engine = new Pulsar({
         healthCheckIntervalSec : 15,
         cycleTickLimit : 1000,
         tickConcurrency : "sequential",
-        
-        interventionPolicy : "cycle"
     },
 
-    eventTriggerStrategy : EventTriggerStrategy['WEBHOOK'],
+    eventTriggerStrategy : EventTriggerStrategy['POSTGRES_NOTIFY'],
 
     networkInterface : {
         mode : "hybrid",
         port : 9500,
-    },
-
-    integrations : [
-        //PulsarLoggerIntegrations,
-        PulsarEventsIntegrations
-    ],
-
-    onEvents : {
-        queueComplete : (ctx) => console.log(ctx.queue)
-    },
+    }
 })
 
 engine.start();
+
+shutdownListener(engine);

@@ -1,5 +1,4 @@
-import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar-client/storage";
-import { Worker } from "@nightx.co/pulsar-client/class";
+import { PostgresDriver, RedisDriver, PulsarUnifiedStorage, Worker, shutdownListener } from "@nightx.co/pulsar-client";
 import { configDotenv } from "dotenv";
 configDotenv();
 
@@ -23,9 +22,12 @@ const unifiedStorage = new PulsarUnifiedStorage({
 
 const queue = "q_6";
 
-new Worker(queue,
+const worker = new Worker(queue,
     async (job) => {
         job.ack(true);
     },
     { apiKey : process.env.PULSAR_API_KEY as string, storage : unifiedStorage, concurrency : 1, wsConnectionString : 'ws://127.0.0.1:9001', logger : console }
-);
+)
+
+
+shutdownListener(worker);

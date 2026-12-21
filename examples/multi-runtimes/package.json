@@ -15,8 +15,8 @@
         "node:pulsar": "cd nodejs/pulsar && npm run dev"
     },
     "dependencies": {
-        "@nightx.co/pulsar": "^1.0.25",
-        "@nightx.co/pulsar-client": "^1.0.15",
+        "@nightx.co/pulsar": "^1.0.35",
+        "@nightx.co/pulsar-client": "^1.0.19",
         "dotenv": "^18.0.9",
         "drizzle-kit": "^0.31.11"
     }

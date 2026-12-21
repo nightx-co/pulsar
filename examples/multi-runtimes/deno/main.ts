@@ -1,7 +1,6 @@
-import { Pulsar, PulsarRuntime, EventTriggerStrategy } from "pulsar";
-import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from "pulsar/storage";
-import { PulsarEventsIntegrations } from "pulsar/integrations";
-import { Queue1, Queue2, Queue3 } from "./Queues.ts";
+import { Pulsar, PulsarRuntime, EventTriggerStrategy } from "@nightx.co/pulsar";
+import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from "@nightx.co/pulsar/storage";
+import { denoQueue } from "./Queues.ts";
 
 const cacheStorage = new RedisDriver({
     protocol : "tcp",
@@ -22,44 +21,28 @@ const unifiedStorage = new PulsarUnifiedStorage({
 const engine = new Pulsar({
     runtime : PulsarRuntime.PERSISTENT,
     storage : unifiedStorage,
+    instanceId : 'persistent-instance-deno',
+    apiKey : 'MrT106vqM71tGEUFZw6YbXX1USnS6rogLiDsS85u6SBiu7rU', // Non-confidential
     queues : [
-        //Queue1,
-        //Queue2,
-        Queue3
+        denoQueue
     ],
     swarmConfig : {
         maxGlobalConcurrency : 1000,
         globalMaxJobsPerTick : 100_000,
     },
     engine : {
-        poolingIntervalMS : 500,
-        poolingMode : "interval-driven-pooler",
-
-        //selfURL : "http://host.docker.internal:9999/process-job",
-        //selfInvocationMethod : "auto_using_pgnet",
-        //selfInvocationIntervalSec : 5,
+        poolingIntervalMS : 3 * 1000, // every 3s
         healthCheckIntervalSec : 15,
         cycleTickLimit : 1000,
         tickConcurrency : "sequential",
-        //lockKey : `pulsar:lock:idp`,
-        //instanceId : crypto.randomUUID()
     },
-    autoMigrate : false,
 
     eventTriggerStrategy : EventTriggerStrategy.POSTGRES_NOTIFY,
-
-    instanceId : 'eu-central-1',
 
     networkInterface : {
         mode : "websocket",
         port : 9500,
     },
-
-    onEvents : {
-        queueComplete : (ctx) => console.log(ctx.queue)
-    },
 })
-
-//engine.installIntegrations([ PulsarEventsIntegrations ]);
 
 engine.start();
