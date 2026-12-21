@@ -1,5 +1,5 @@
-import { Pulsar, PulsarRuntime, EventTriggerStrategy } from "@nightx.co/pulsar";
-import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from "@nightx.co/pulsar/storage";
+import { Pulsar, PulsarRuntime, EventTriggerStrategy } from "npm:@nightx.co/pulsar";
+import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from "npm:@nightx.co/pulsar/storage";
 import { denoQueue } from "./Queues.ts";
 
 const cacheStorage = new RedisDriver({

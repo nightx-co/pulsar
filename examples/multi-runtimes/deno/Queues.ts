@@ -1,4 +1,4 @@
-import { createQueue } from "@nightx.co/pulsar";
+import { createQueue } from "npm:@nightx.co/pulsar";
 
 export const denoQueue = createQueue({
     queue: "q_1",
