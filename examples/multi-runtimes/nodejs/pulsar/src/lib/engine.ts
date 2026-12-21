@@ -16,7 +16,7 @@ export const engine = new Pulsar({
     ],
   
     apiKey: PULSAR_API_KEY,
-    instanceId: 'persistent-instance-2',
+    instanceId: 'persistent-instance-node',
   
     swarmConfig: {
         maxGlobalConcurrency: 1000,

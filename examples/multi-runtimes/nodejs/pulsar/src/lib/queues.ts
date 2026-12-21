@@ -12,8 +12,6 @@ export const orderQueue = createQueue({
     pooler : "interval-driven-pooler",
     stateTransitionPolicy : {
         enabled : false,
-        idleThresholdTicks : 5,
-        idleTimingProfile : "RELAXED"
     },
     interventionPolicy : "inherit",
     consumer : {

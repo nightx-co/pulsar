@@ -1,7 +1,7 @@
 import { Pulsar, PulsarRuntime, createQueue } from "@nightx.co/pulsar";
 import { RedisDriver, PostgresDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar/storage";
 import { createPulsarRequestHandler } from "@nightx.co/pulsar/server";
-import { PulsarLoggerIntegrations, PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
+import { PulsarLoggerIntegrations } from "@nightx.co/pulsar/integrations";
 
 import { API_KEY, POSTGRESSQL_TCP, REDIS_TCP } from '../../../environment_vars';
 
@@ -13,17 +13,17 @@ const Queue5 = createQueue({
     maxJobsPerTick : 10_0000,
     n: 10,
     sleep: 10,
-    profile: "REALTIME",
+    profile: "STANDARD",
     pooler : "interval-driven-pooler",
     interventionPolicy : "inherit",
     stateTransitionPolicy : { enabled : false },
-    deadLetterQueue : "dlq_q_1",
     consumer : {
         type : "http",
-        url : "http://host.docker.internal:9999/client",
-        headers : { "Authorization": `Bearer SUPABASE_ANON_KEY}` }
+        url : "http://localhost:3000/dev",
+        headers : { "Authorization": `Bearer SUPABASE_ANON_KEY}` },
+        optimizePayload : false
     }
-});
+})
 
 const cacheStorage = new RedisDriver({
     protocol : "tcp",
@@ -38,10 +38,10 @@ const postgresDriver = new PostgresDriver({
 const unifiedStorage = new PulsarUnifiedStorage({
     cache : cacheStorage,
     db : postgresDriver,
-    strategy : "REDIS_CACHE",
+    strategy : "AUTO",
 })
 
-const instanceId = 'eu-central-1';
+const instanceId = 'serverless-lambda-instance-1';
 const apiKey = API_KEY;
 
 const getEngine = (instanceId : string) : Pulsar => {
@@ -59,7 +59,7 @@ const getEngine = (instanceId : string) : Pulsar => {
             globalMaxJobsPerTick : 100_000,
         },
         engine : {
-            selfURL : "http://host.docker.internal:9999/pulsar",
+            selfURL : "http://host.docker.internal:4000/dev/test",
             selfInvocationMethod : "auto_using_pgnet",
             selfInvocationIntervalSec : 5,
             selfRestartIntervalSec : 60,
@@ -67,13 +67,8 @@ const getEngine = (instanceId : string) : Pulsar => {
             cycleTickLimit : 1000,
             tickConcurrency : "sequential"
         },
-        integrations : [PulsarLoggerIntegrations, PulsarEventsIntegrations],
-        logger : {
-            log : console.log,
-            error : console.error,
-            warn : console.warn,
-            debug : console.debug,
-        }
+        integrations : [PulsarLoggerIntegrations],
+        logger : console
     })
 }
 

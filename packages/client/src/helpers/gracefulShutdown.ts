@@ -67,22 +67,22 @@ function terminateProcess(code: number, runtime: RuntimeName): never {
  * container or long-lived worker process) rather than short lived or serverless invocations.
  * Only supports `Worker` instances `HttpWorker` is not supported.
  */
-export function shutdownListener(worker: Worker): void {
+export function shutdownListener(worker: Worker | Array<Worker>): void {
     const runtime = getRuntime();
     let isShuttingDown = false;
 
-    const log = (msg: string) => {
-        if (worker.options?.logger) {
-            worker.options.logger.log(msg);
+    const log = (w : Worker, msg: string) => {
+        if (w.options?.logger) {
+            w.options.logger.log(msg);
         }
         else {
             console.log(msg);
         }
     }
 
-    const logError = (msg: string, err?: unknown) => {
-        if (worker.options?.logger?.error) {
-            worker.options.logger.error(msg, err);
+    const logError = (w : Worker, msg: string, err?: unknown) => {
+        if (w.options?.logger?.error) {
+            w.options.logger.error(msg, err);
         }
         else {
             console.error(msg, err);
@@ -95,16 +95,24 @@ export function shutdownListener(worker: Worker): void {
         }
         isShuttingDown = true;
 
-        log(`Received ${reason}. Starting graceful shutdown...`);
+        const workers = Array.isArray(worker) ? worker : [worker];
 
         try {
-            await worker.disconnect();
+            for(const w of workers) {
+                try {
+                    log(w, `Received ${reason}. Starting graceful shutdown...`);
+                    await w.disconnect();
+                    log(w, 'Database and cache connections closed.');    
+                }
+                catch (error) {
+                    logError(w, 'Error during graceful shutdown:', error);
+                    throw error;
+                }
+            }
 
-            log('Database and cache connections closed.');
             terminateProcess(0, runtime);
         }
         catch (error) {
-            logError('Error during graceful shutdown:', error);
             terminateProcess(1, runtime);
         }
     }

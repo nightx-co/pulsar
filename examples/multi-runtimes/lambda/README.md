@@ -1,0 +1,1 @@
+The following examples illustrate how to integrate and use Pulsar within the ServerlessLambda runtime to verify compatibility. Please note that these examples are simplified for demonstration purposes and do not represent production ready use cases, as real world deployments often require distinct configurations and implementation patterns.

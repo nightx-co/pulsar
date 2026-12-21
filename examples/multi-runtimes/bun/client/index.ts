@@ -1,5 +1,4 @@
-import { PostgresDriver, RedisDriver, PulsarUnifiedStorage } from "@nightx.co/pulsar-client/storage";
-import { HttpWorker } from "@nightx.co/pulsar-client/class";
+import { PostgresDriver, RedisDriver, PulsarUnifiedStorage, Worker, shutdownListener } from "@nightx.co/pulsar-client";
 import { POSTGRESSQL_TCP, REDIS_TCP, API_KEY } from "../../environment_vars";
 
 const cacheStorage = new RedisDriver({
@@ -18,33 +17,20 @@ const unifiedStorage = new PulsarUnifiedStorage({
     strategy : "AUTO",
 })
 
-const queue = "q_5";
+const sharedOptions = { apiKey : API_KEY, storage : unifiedStorage, concurrency : 1, logger : console, wsConnectionString : 'http://localhost:9500' };
 
-const httpWorker = new HttpWorker(queue, {
-    apiKey : API_KEY,
-    storage : unifiedStorage,
-    concurrency : 1,
-});
+const fileConverterWorker = new Worker("file-converter-queue",
+    async (job) => {
+        job.ack(true);
+    },
+    sharedOptions
+)
 
-Bun.serve({
-    port: 3000,
-    fetch: handler,
-});
+const fileCompressorWorker = new Worker("file-compressor-queue",
+    async (job) => {
+        job.ack(true);
+    },
+    sharedOptions
+)
 
-console.log(`Consumer Sever Listening On Port : 3000`);
-
-async function handler(request : Request) : Promise<Response> {
-    const selfUrl = request.headers.get('x-pulsar-callback-url');
-    console.log(`x-pulsar-callback-url : ${selfUrl}`);
-
-    await httpWorker.handle(request,
-        async (job) => {
-            await job.ack(true);
-        }
-    )
-
-    return Response.json(
-        { error: "Not found" },
-        { status: 200 },
-    )
-}
+shutdownListener([fileConverterWorker, fileCompressorWorker]);

@@ -17,10 +17,3 @@ export const unifiedStorage = new PulsarUnifiedStorage({
     db : postgresDriver,
     strategy : "AUTO",
 })
-
-async function healthCheck() {
-    const res = await unifiedStorage.healthCheck();
-    console.log(res)
-}
-
-healthCheck()

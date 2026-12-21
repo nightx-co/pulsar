@@ -1,21 +1,35 @@
 import { createQueue } from "@nightx.co/pulsar";
 
-export const Queue5 = createQueue({
-    queue: "q_5",
-    type : "STANDER",
+export const fileConverterQueue = createQueue({
+    queue: "file-converter-queue",
+    type : "STANDARD",
     concurrency: 1,
     cycleTickLimit : 10,
     maxJobsPerTick : 1000,
     n: 10,
     sleep: 10,
-    profile: "REALTIME",
+    profile: "STANDARD",
+    pooler : "event-driven-pooler",
+    stateTransitionPolicy : { enabled : false },
+    interventionPolicy : "inherit",
+    consumer : {
+        type : "socket",
+    }
+});
+
+export const fileCompressorQueue = createQueue({
+    queue: "file-compressor-queue",
+    type : "STANDARD",
+    concurrency: 1,
+    cycleTickLimit : 10,
+    maxJobsPerTick : 1000,
+    n: 10,
+    sleep: 10,
+    profile: "STANDARD",
     pooler : "interval-driven-pooler",
     stateTransitionPolicy : { enabled : false },
     interventionPolicy : "inherit",
     consumer : {
-        type : "http",
-        url : "http://localhost:3000/dev",
-        headers : { "Authorization": `Bearer SUPABASE_ANON_KEY}` },
-        optimizePayload : false
+        type : "socket",
     }
 });
