@@ -6,23 +6,32 @@ BEGIN;
 DO $$
 DECLARE
     v_installed_version TEXT;
+    v_installed_parts INT[];
+    v_required_parts  INT[] := ARRAY[1, 6, 4];
 BEGIN
     CREATE EXTENSION IF NOT EXISTS pg_cron;
     CREATE EXTENSION IF NOT EXISTS pg_net;
     CREATE EXTENSION IF NOT EXISTS pgmq;
-    
-    -- Ensure pg_cron extension exists
+
     IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
         RAISE EXCEPTION 'Prerequisite Failed: "pg_cron" extension is not installed.';
     END IF;
 
-    -- Fetch installed version
     SELECT extversion INTO v_installed_version
     FROM pg_extension
     WHERE extname = 'pg_cron';
 
-    -- Enforce minimum version 1.6.4
-    IF v_installed_version < '1.6.4' THEN
+    SELECT ARRAY(
+        SELECT COALESCE(NULLIF(regexp_replace(part, '[^0-9].*$', ''), '')::INT, 0)
+        FROM unnest(string_to_array(COALESCE(v_installed_version, '0'), '.')) AS part
+    ) INTO v_installed_parts;
+
+    -- Pad shorter arrays with 0s so e.g. 1.7 matches 1.7.0
+    WHILE array_length(v_installed_parts, 1) < array_length(v_required_parts, 1) LOOP
+        v_installed_parts := array_append(v_installed_parts, 0);
+    END LOOP;
+
+    IF v_installed_parts < v_required_parts THEN
         RAISE EXCEPTION 'Prerequisite Failed: "pg_cron" version must be >= 1.6.4 (Currently installed: %). Aborting installation.', v_installed_version;
     END IF;
 END $$;
@@ -138,9 +147,26 @@ CREATE POLICY "Enable all access for pool_queue_entries" ON pulsar.pool_queue_en
 CREATE POLICY "Enable all access for meta" ON pulsar.meta FOR ALL USING (true) WITH CHECK (true);
 
 
--- Grant permissions on newly created tables/sequences in batch
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA pulsar TO postgres, service_role, authenticated, anon;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pulsar TO postgres, service_role, authenticated, anon;
+-- 1. Remove overly broad privileges from client roles
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA pulsar FROM anon, authenticated;
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pulsar FROM anon, authenticated;
+REVOKE USAGE ON SCHEMA pulsar FROM anon, authenticated;
+
+-- 2. Grant only to trusted backend/admin roles
+GRANT USAGE ON SCHEMA pulsar TO postgres, service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA pulsar TO postgres, service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pulsar TO postgres, service_role;
+
+-- 3. Also update default privileges for future objects created in schema pulsar
+ALTER DEFAULT PRIVILEGES IN SCHEMA pulsar
+    REVOKE ALL ON TABLES FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA pulsar
+    REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA pulsar
+    GRANT ALL ON TABLES TO postgres, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA pulsar
+    GRANT ALL ON SEQUENCES TO postgres, service_role;
 
 
 -- ==========================================
@@ -418,10 +444,10 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- Old signature took p_now from the app; drop it so nobody can call it by accident.
-DROP FUNCTION IF EXISTS register_workers(VARCHAR, VARCHAR, INT, INT, BIGINT, BIGINT, VARCHAR[]);
-DROP FUNCTION IF EXISTS register_workers(VARCHAR, VARCHAR, INT, INT, BIGINT, VARCHAR[]);
+DROP FUNCTION IF EXISTS pulsar.register_workers(VARCHAR, VARCHAR, INT, INT, BIGINT, BIGINT, VARCHAR[]);
+DROP FUNCTION IF EXISTS pulsar.register_workers(VARCHAR, VARCHAR, INT, INT, BIGINT, VARCHAR[]);
 
-CREATE OR REPLACE FUNCTION register_workers (
+CREATE OR REPLACE FUNCTION pulsar.register_workers (
     p_queue_key VARCHAR,
     p_global_key VARCHAR,
     p_local_concurrency INT,

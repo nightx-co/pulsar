@@ -4,7 +4,7 @@ This demo showcases a typical e-commerce order processing system built around Pu
 
 In a conventional order processing workflow an application receives incoming orders and places them into a queue for asynchronous processing. A dedicated consumer picks up these orders and executes the required business logic such as validating orders, updating inventory, processing payments or triggering other downstream operations.
 
-In this demo **Pulsar acts as the messaging and polling engine** managing the flow of orders between the application and its consumers. Instead of processing every order synchronously within the application we delegate the work to background consumers through Pulsar.
+In this demo the application sends orders to PGMQ, while **Pulsar acts as the polling and orchestration engine** that dispatches them to background consumers.
 
 The goal is to demonstrate how Pulsar can be used to build reliable, asynchronous, event-driven processing workflows using order processing as a practical example.
 

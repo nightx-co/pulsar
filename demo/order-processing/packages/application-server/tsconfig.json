@@ -1,13 +1,11 @@
 {
     "compilerOptions": {
         "target": "ES2023",
-        "module": "Preserve",
-        "moduleResolution": "bundler",
-        "noEmit": true,
-        //"rootDir": "./src",
-        "paths": {
-            "@/*": ["./src/*"]
-        },
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "noEmit": false,
+        "rootDir": "./src",
+        "outDir": "./dist",
         "strict": true,
         "esModuleInterop": true,
         "skipLibCheck": true,

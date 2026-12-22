@@ -17,8 +17,33 @@ function validateItem(item : unknown, index : number) : { valid : true; data : O
     if (typeof entry.quantity !== 'number' || !Number.isInteger(entry.quantity) || entry.quantity <= 0) {
         return { valid: false, error: `items[${index}].quantity must be a positive integer` };
     }
+
+    const MAX_UNIT_PRICE_CENTS = 999_999_999_999; // NUMERIC(12, 2) max: 9,999,999,999.99
+
+    function toExactCents(value: number): number | null {
+        const normalized = Number(value.toFixed(12));
+        const scaled = normalized * 100;
+        const rounded = Math.round(scaled);
+        return Math.abs(scaled - rounded) < 1e-9 ? rounded : null;
+    }
+
+    if (typeof entry.quantity !== 'number' || !Number.isSafeInteger(entry.quantity) || entry.quantity <= 0 || entry.quantity > 2_147_483_647) {
+        return { valid: false, error: `items[${index}].quantity must be a positive integer` };
+    }
+
     if (typeof entry.unitPrice !== 'number' || !Number.isFinite(entry.unitPrice) || entry.unitPrice < 0) {
         return { valid: false, error: `items[${index}].unitPrice must be a non-negative number` };
+    }
+    
+    const unitPrice = entry.unitPrice;
+    const unitPriceCents = toExactCents(unitPrice);
+
+    if (unitPriceCents === null) {
+        return { valid: false, error: `items[${index}].unitPrice must have at most 2 decimal places` };
+    }
+
+    if (unitPriceCents > MAX_UNIT_PRICE_CENTS) {
+        return { valid: false, error: `items[${index}].unitPrice exceeds NUMERIC(12, 2) maximum` };
     }
 
     return {
@@ -27,7 +52,7 @@ function validateItem(item : unknown, index : number) : { valid : true; data : O
             productId: entry.productId.trim(),
             title: entry.title.trim(),
             quantity: entry.quantity,
-            unitPrice: entry.unitPrice,
+            unitPrice: entry.unitPrice as number,
         }
     }
 }
@@ -43,7 +68,7 @@ export function validateOrder(body : unknown) : ValidationResult<Order> {
         return { valid: false, error: 'orderId is required and must be a non-empty string' };
     }
 
-    if (typeof candidate.customerEmail !== 'string' || !candidate.customerEmail.includes('@')) {
+    if (typeof candidate.customerEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate.customerEmail.trim())) {
         return { valid: false, error: 'customerEmail is required and must be a valid email address' };
     }
 
@@ -58,6 +83,10 @@ export function validateOrder(body : unknown) : ValidationResult<Order> {
         if (!result.valid) {
             return { valid: false, error: result.error };
         }
+        if (items.some((existing) => existing.productId === result.data.productId)) {
+            return { valid: false, error: `items[${i}].productId must be unique` };
+        }
+        
         items.push(result.data);
     }
 

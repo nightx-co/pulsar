@@ -5,8 +5,9 @@
   "private": true,
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js"
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit",
+    "start": "bun run src/index.ts"
   },
   "devDependencies": {
     "@types/bun": "latest"
@@ -15,7 +16,7 @@
     "typescript": "^5"
   },
   "dependencies": {
-    "@nightx.co/pulsar-client": "^1.0.19",
+    "@nightx.co/pulsar-client": "^1.0.20",
     "postgres": "^3.4.9"
   }
 }

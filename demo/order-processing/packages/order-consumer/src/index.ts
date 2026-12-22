@@ -3,15 +3,44 @@ import { Worker } from "@nightx.co/pulsar-client/class";
 import { postgresConnectionURI } from "../../infrastructure/lib/infra";
 import { PULSAR_API_KEY, PULSAR_SOCKET_URL } from "./env";
 import { unifiedStorage } from "./lib/storage";
-import { calculateOrderTotal } from "./lib/helper";
-import type { OrderQueueMessage } from "./types";
+import { calculateOrderTotal, normalizeUnitPrice } from "./lib/helper";
+import { shutdownListener } from "@nightx.co/pulsar-client";
+import type { OrderItem, OrderQueueMessage } from "./types";
 
 const sql = postgres(postgresConnectionURI, { prepare : false });
 
-new Worker<OrderQueueMessage>('order_processing_queue',
+function aggregateOrderItems(items: OrderItem[]) : OrderItem[] {
+    const byProduct = new Map<string, { item: OrderItem; unitPriceCents: number }>();
+
+    for (const item of items) {
+        const unitPriceCents = Math.round(item.unitPrice * 100);
+        const existing = byProduct.get(item.productId);
+
+        if (!existing) {
+            byProduct.set(item.productId, {
+                item: { ...item, unitPrice: unitPriceCents / 100 },
+                unitPriceCents,
+            });
+            continue;
+        }
+
+        if (existing.unitPriceCents !== unitPriceCents) {
+            throw new Error(
+                `Conflicting unitPrice for duplicate productId "${item.productId}" in order`
+            );
+        }
+
+        existing.item.quantity += item.quantity;
+    }
+
+    return Array.from(byProduct.values(), (entry) => entry.item);
+}
+
+const worker = new Worker<OrderQueueMessage>('order_processing_queue',
     async (job) => {
         const { order } = job.data.payload;
-        const totalAmount = calculateOrderTotal(order.items);
+        const aggregatedItems = aggregateOrderItems(order.items);
+        const totalAmount = calculateOrderTotal(aggregatedItems);
 
         await sql.begin(async (tx) => {
             await tx`
@@ -20,7 +49,7 @@ new Worker<OrderQueueMessage>('order_processing_queue',
                 ON CONFLICT (order_id) DO NOTHING
             `;
 
-            for (const item of order.items) {
+            for (const item of aggregatedItems) {
                 await tx`
                     INSERT INTO order_items (order_id, product_id, title, quantity, unit_price)
                     VALUES (${order.orderId}, ${item.productId}, ${item.title}, ${item.quantity}, ${item.unitPrice})
@@ -28,12 +57,8 @@ new Worker<OrderQueueMessage>('order_processing_queue',
                 `;
             }
         })
-
-        await job.ack(true);
     },
     {
-        removeOnFail : false,
-        removeOnComplete : true,
         storage : unifiedStorage,
         concurrency : 1,
         wsConnectionString : PULSAR_SOCKET_URL,
@@ -43,6 +68,12 @@ new Worker<OrderQueueMessage>('order_processing_queue',
 )
 
 let shuttingDown = false;
+
+const emptyWorker = {
+    async disconnect() {
+        await shutdown('SIGTERM');
+    },
+} as Worker
 
 async function shutdown(signal : string) : Promise<void> {
     if (shuttingDown) return;
@@ -60,5 +91,4 @@ async function shutdown(signal : string) : Promise<void> {
     }
 }
 
-process.on('SIGTERM', () => { void shutdown('SIGTERM'); })
-process.on('SIGINT', () => { void shutdown('SIGINT'); })
+shutdownListener([worker, emptyWorker]);

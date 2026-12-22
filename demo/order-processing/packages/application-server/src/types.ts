@@ -19,7 +19,7 @@ export type ValidationResult<T> =
     | { valid: true; data: T }
     | { valid: false; error: string };
 
-// What the consumer receives as job.data.message
+// What the consumer receives as job.data
 export interface OrderJobPayload {
     mode: 'single' | 'batch';
     index?: number;

@@ -38,7 +38,7 @@ try {
     const [postgresContainer, redisContainer] = await Promise.all([
         (async () => {
             const start = performance.now();
-            console.info(`[[postgres] ⏳ Opening connection (postgres:16-alpine)...`);
+            console.info(`[[postgres] ⏳ Opening connection (supabase/postgres:17.6.1.168-ha-1)...`);
 
             /**
              * NOTE:
@@ -126,7 +126,7 @@ try {
 
     const postgresConnectionURI = postgresContainer.getConnectionUri();
     const redisConnectionURI = redisContainer.getConnectionUrl();
-    const postgresDockerHostURI = `postgres://supabase_admin:app_password@host.docker.internal:${postgresContainer.getMappedPort(5432)}/app_test?sslmode=disable`;
+    const postgresDockerHostURI = `postgres://supabase_admin:app_password@host.docker.internal:${postgresContainer.getMappedPort(5432)}/order_processing_demo_database?sslmode=disable`;
     const redisDockerHostURI = `redis://host.docker.internal:${redisContainer.getMappedPort(6379)}`;
 
     function getFreePort() : Promise<number> {
