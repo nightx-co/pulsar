@@ -1,0 +1,21 @@
+{
+  "name": "order-consumer",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@nightx.co/pulsar-client": "^1.0.19",
+    "postgres": "^3.4.9"
+  }
+}

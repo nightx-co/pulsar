@@ -1,0 +1,2 @@
+export const PULSAR_API_KEY : string = "7PN8SKr2gH7zcZXN4D7SxaVkZJrRomsB4Nm9kwdu0ICKQ3euiWv96w0t2JfzhqZUTiZzUKVxdHpGUnUyhlPGBM1oe1CGfQgfrGfVYfrMeT7Aj8SV5GylMBma5jeEap24";
+export const PULSAR_PORT : number = 4500;
