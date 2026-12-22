@@ -1,0 +1,25 @@
+{
+    "name": "@order-processing/infrastructure",
+    "module": "index.ts",
+    "type": "module",
+    "private": true,
+    "scripts": {
+        "dev": "tsx watch start.ts",
+        "build": "tsc",
+        "start": "tsx start.ts"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.6",
+        "tsx": "^4.23.15",
+        "typescript": "^7.0.2"
+    },
+    "peerDependencies": {
+        "typescript": "^5"
+    },
+    "dependencies": {
+        "@testcontainers/postgresql": "^12.2.1",
+        "@testcontainers/redis": "^12.2.1",
+        "dotenv": "^18.0.10",
+        "drizzle-kit": "^0.31.11"
+    }
+}

@@ -1,0 +1,3 @@
+*.infra-state.json
+*.boot-state.json
+node_modules
