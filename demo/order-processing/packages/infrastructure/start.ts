@@ -39,7 +39,7 @@ function parseBoolEnv(value: string | undefined, fallback: boolean): boolean {
 
 function parseIntEnv(value: string | undefined, fallback: number): number {
     if (value === undefined) return fallback;
-    const parsed = Number.parseInt(value, 10);
+    const parsed = /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
     return Number.isFinite(parsed) ? parsed : fallback;
 }
 

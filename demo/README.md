@@ -4,12 +4,16 @@ This directory contains runnable example applications demonstrating how to use P
 
 **Note:** Check the `README.md` and `DOCS.MD` inside each individual demo directory for more information on what they are and how they work.
 
+---
+
 ## Available Demos
 
 - `order-processing/` — A demo simulating a decoupled order processing workflow.
 - `background-file-processing/` — A demo simulating an asynchronous file processing workflow.
 
 *(More demos and updates may be added over time.)*
+
+---
 
 ## Repository Structure
 
@@ -20,18 +24,27 @@ demo/
 ├── background-file-processing/
 │   ├── DOCS.MD
 │   ├── README.md
-│   └── infrastructure/
+│   └── packages/
+│       ├── infrastructure/
+│       └── pulsar/
 ├── order-processing/
 │   ├── boot.js
 │   ├── DOCS.MD
 │   ├── README.md
 │   └── packages/
 │       ├── application-server/   # Handles incoming requests/events
-│       ├── infrastructure/       # Local Postgres, Redis and Toxiproxy setup
+│       ├── infrastructure/
 │       ├── order-consumer/       # Processes queued jobs
-│       └── pulsar/               # Pulsar engine, queue definitions and storage config
+│       └── pulsar/
 └── README.md
 ```
+
+Common folders and their responsibilities:
+
+- `infrastructure`: Local Postgres, Redis and Toxiproxy setup
+- `pulsar`: Pulsar engine, queue definitions and storage config
+
+---
 
 This monorepo structure is purely for convenience and isolation within the demo environment it is not a requirement of Pulsar itself. You can integrate Pulsar into a standalone service, a single repo or any architecture you prefer.
 
@@ -40,6 +53,8 @@ This monorepo structure is purely for convenience and isolation within the demo 
 Every demo includes a consistent `infrastructure/` package responsible for bootstrapping local dependencies. The only part that typically differs between demos is `schema/setup.sql` which defines the database schema tailored to that specific demo's domain.
 
 To keep setup simple and avoid port conflicts or manual Docker image management, the infrastructure uses **[Testcontainers](https://testcontainers.com/)** to automatically spin up isolated PostgreSQL and Redis instances with minimal configuration.
+
+---
 
 ## Simulating Network Conditions with Toxiproxy
 
