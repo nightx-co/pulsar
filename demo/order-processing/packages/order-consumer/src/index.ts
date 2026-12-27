@@ -57,6 +57,8 @@ const worker = new Worker<OrderQueueMessage>('order_processing_queue',
                 `;
             }
         })
+
+        job.ack();
     },
     {
         storage : unifiedStorage,

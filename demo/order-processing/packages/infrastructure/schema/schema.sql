@@ -67,7 +67,7 @@ ALTER USER postgres SET search_path TO pulsar, public;
 -- ==========================================
 
 -- 2.1 Restart Table
-CREATE TABLE IF NOT EXISTS pulsar.pulsar_restart (
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.pulsar_restart (
     id          BIGSERIAL PRIMARY KEY,
     queue_name TEXT NOT NULL UNIQUE,
     type        TEXT,
@@ -75,29 +75,39 @@ CREATE TABLE IF NOT EXISTS pulsar.pulsar_restart (
     owner       TEXT DEFAULT 'engine' NOT NULL
 );
 
-
 -- 2.2 Health Check Table
-CREATE TABLE IF NOT EXISTS pulsar.health_check (
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.interventions (
+    id          BIGSERIAL PRIMARY KEY,
+    queue       TEXT NOT NULL CONSTRAINT interventions_queue_key UNIQUE,
+    stop        BOOLEAN NOT NULL DEFAULT false
+);
+
+-- 2.3 Health Check Table
+DROP TABLE IF EXISTS pulsar.health_check;
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.health_check (
     id                        INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     last_health_checked_at  TIMESTAMPTZ
 );
 
-CREATE SEQUENCE pulsar.unlogged_queue_locks_fencing_token_seq
+CREATE SEQUENCE IF NOT EXISTS pulsar.unlogged_queue_locks_fencing_token_seq
     INCREMENT BY 1
     START WITH 1
     NO MINVALUE
     NO MAXVALUE
     CACHE 1;
 
-CREATE TABLE IF NOT EXISTS pulsar.queue_locks (
+-- 2.4 Queue Locks Table
+DROP TABLE IF EXISTS pulsar.queue_locks;
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.queue_locks (
     queue_name        TEXT PRIMARY KEY,
-    locked_until     TIMESTAMPTZ NOT NULL,
     fencing_token    INTEGER NOT NULL DEFAULT 1,
-    last_valid_token INTEGER DEFAULT 0
+    last_valid_token INTEGER DEFAULT 0,
+    lock_until       TIMESTAMPTZ NOT NULL
 );
 
--- 2.3 Unlogged Queue Cacbe Table
-CREATE TABLE IF NOT EXISTS pulsar.queue_cache (
+-- 2.5 Queue Cacbe Table
+DROP TABLE IF EXISTS pulsar.queue_cache;
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.queue_cache (
     key         VARCHAR,
     field       VARCHAR,
     value       VARCHAR NOT NULL,
@@ -105,14 +115,18 @@ CREATE TABLE IF NOT EXISTS pulsar.queue_cache (
     PRIMARY KEY (key, field)
 );
 
-CREATE TABLE IF NOT EXISTS pulsar.pool_queue_entries (
+-- 2.6 Pool Entries Table
+DROP TABLE IF EXISTS pulsar.pool_queue_entries;
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.pool_queue_entries (
     id         INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     queue      TEXT NOT NULL,
     created_at TIMESTAMPTZ,
     payload    JSONB NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS pulsar.meta (
+-- 2.7 Meta Table
+DROP TABLE IF EXISTS pulsar.meta;
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.meta (
     id             INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     host           pulsar.HOST NOT NULL,
     version        VARCHAR(50) NOT NULL,
@@ -139,34 +153,52 @@ ALTER TABLE pulsar.pool_queue_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pulsar.meta ENABLE ROW LEVEL SECURITY;
 
 -- Create barebone permissive policies so table access is not blocked
-CREATE POLICY "Enable all access for pulsar_restart" ON pulsar.pulsar_restart FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Enable all access for health_check" ON pulsar.health_check FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Enable all access for queue_locks" ON pulsar.queue_locks FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Enable all access for queue_cache" ON pulsar.queue_cache FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Enable all access for pool_queue_entries" ON pulsar.pool_queue_entries FOR ALL USING (true) WITH CHECK (true);
-CREATE POLICY "Enable all access for meta" ON pulsar.meta FOR ALL USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Enable all access for pulsar_restart" ON pulsar.pulsar_restart;
+CREATE POLICY "Enable all access for pulsar_restart"
+    ON pulsar.pulsar_restart
+    FOR ALL
+    USING (true)
+    WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Enable all access for health_check" ON pulsar.health_check;
+CREATE POLICY "Enable all access for health_check"
+    ON pulsar.health_check
+    FOR ALL
+    USING (true)
+    WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Enable all access for queue_locks" ON pulsar.queue_locks;
+CREATE POLICY "Enable all access for queue_locks"
+    ON pulsar.queue_locks
+    FOR ALL
+    USING (true)
+    WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Enable all access for queue_cache" ON pulsar.queue_cache;
+CREATE POLICY "Enable all access for queue_cache"
+    ON pulsar.queue_cache
+    FOR ALL
+    USING (true)
+    WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Enable all access for pool_queue_entries" ON pulsar.pool_queue_entries;
+CREATE POLICY "Enable all access for pool_queue_entries"
+    ON pulsar.pool_queue_entries
+    FOR ALL
+    USING (true)
+    WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Enable all access for meta" ON pulsar.meta;
+CREATE POLICY "Enable all access for meta"
+    ON pulsar.meta
+    FOR ALL
+    USING (true)
+    WITH CHECK (true);
 
 
--- 1. Remove overly broad privileges from client roles
-REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA pulsar FROM anon, authenticated;
-REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pulsar FROM anon, authenticated;
-REVOKE USAGE ON SCHEMA pulsar FROM anon, authenticated;
-
--- 2. Grant only to trusted backend/admin roles
-GRANT USAGE ON SCHEMA pulsar TO postgres, service_role;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA pulsar TO postgres, service_role;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pulsar TO postgres, service_role;
-
--- 3. Also update default privileges for future objects created in schema pulsar
-ALTER DEFAULT PRIVILEGES IN SCHEMA pulsar
-    REVOKE ALL ON TABLES FROM anon, authenticated;
-ALTER DEFAULT PRIVILEGES IN SCHEMA pulsar
-    REVOKE ALL ON SEQUENCES FROM anon, authenticated;
-
-ALTER DEFAULT PRIVILEGES IN SCHEMA pulsar
-    GRANT ALL ON TABLES TO postgres, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA pulsar
-    GRANT ALL ON SEQUENCES TO postgres, service_role;
+-- Grant permissions on newly created tables/sequences in batch
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA pulsar TO postgres, service_role, authenticated, anon;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA pulsar TO postgres, service_role, authenticated, anon;
 
 
 -- ==========================================
@@ -322,34 +354,31 @@ $$ LANGUAGE sql VOLATILE;
 
 DROP FUNCTION IF EXISTS pulsar.get_single_queue_metrics(TEXT) CASCADE;
 
-CREATE OR REPLACE FUNCTION pulsar.get_single_queue_metrics(target_queue TEXT) 
+CREATE OR REPLACE FUNCTION pulsar.get_single_queue_metrics(target_queue TEXT)
 RETURNS TABLE (
-    queue_name      TEXT,
-    ready_jobs      BIGINT,
-    delayed_jobs    BIGINT,
-    total_jobs      BIGINT,
-    next_visible_at  TIMESTAMPTZ
-) LANGUAGE plpgsql AS $$
+    queue_name TEXT,
+    ready_jobs BIGINT,
+    delayed_jobs BIGINT,
+    total_jobs BIGINT,
+    next_visible_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql AS $$
 BEGIN
-    queue_name := target_queue;
-
     RETURN QUERY EXECUTE format(
-        'SELECT 
+        'SELECT
             %L::TEXT,
-            COALESCE(COUNT(*) FILTER (WHERE vt <= clock_timestamp()), 0),
-            COALESCE(COUNT(*) FILTER (WHERE vt > clock_timestamp()), 0),
-            COALESCE(COUNT(*), 0),
-            MIN(vt) FILTER (WHERE vt > clock_timestamp())
-         FROM pgmq.%I', 
+            COUNT(*) FILTER (WHERE vt <= clock_timestamp()),
+            COUNT(*) FILTER (WHERE vt > clock_timestamp() AND read_ct = 0),
+            COUNT(*),
+            MIN(vt) FILTER (WHERE vt > clock_timestamp() AND read_ct = 0)
+        FROM pgmq.%I',
         target_queue,
         'q_' || target_queue
     );
 END;
 $$;
 
-COMMIT;
-
-DROP FUNCTION IF EXISTS pulsar.handle_edp_queue_dispatch();
+DROP FUNCTION IF EXISTS pulsar.handle_edp_queue_dispatch() CASCADE;
 
 CREATE OR REPLACE FUNCTION pulsar.handle_edp_queue_dispatch() RETURNS trigger AS $$
 DECLARE
@@ -360,13 +389,12 @@ DECLARE
     v_lock_key bigint := hashtext(v_queue_name);
     v_acquired boolean;
     v_fencing_token integer;
+    v_now timestamptz := clock_timestamp();
     v_headers jsonb;
     v_payload jsonb;
     v_channel_name text := 'channel_pulsar_event_driven_queue';
 BEGIN
-    v_acquired := pg_try_advisory_xact_lock(v_lock_key);
-
-    IF NOT v_acquired THEN
+    IF NOT pg_try_advisory_xact_lock(v_lock_key) THEN
         RETURN NULL;
     END IF;
 
@@ -387,12 +415,12 @@ BEGIN
         RETURN NULL;
     END IF;
 
-    INSERT INTO pulsar.queue_locks (queue_name, locked_until, fencing_token, last_valid_token)
-    VALUES (v_queue_name, clock_timestamp() + INTERVAL '30 seconds', 1, 0)
+    INSERT INTO pulsar.queue_locks (queue_name, fencing_token, last_valid_token, lock_until)
+    VALUES (v_queue_name, 1, 0, v_now + interval '5 seconds')
     ON CONFLICT (queue_name) DO UPDATE
-        SET locked_until  = clock_timestamp() + INTERVAL '30 seconds',
-            fencing_token = pulsar.queue_locks.fencing_token + 1
-        WHERE pulsar.queue_locks.locked_until <= clock_timestamp()
+        SET fencing_token = pulsar.queue_locks.fencing_token + 1,
+            lock_until = v_now + interval '5 seconds'
+        WHERE pulsar.queue_locks.lock_until <= v_now
     RETURNING fencing_token INTO v_fencing_token;
 
     IF v_fencing_token IS NULL THEN
@@ -541,3 +569,5 @@ BEGIN
     ORDER BY cs.ord;
 END;
 $$ LANGUAGE plpgsql;
+
+COMMIT;

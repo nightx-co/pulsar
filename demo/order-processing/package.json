@@ -7,6 +7,9 @@
     "scripts": {
         "dev": "bun run boot.js"
     },
-    "dependencies": {},
-    "devDependencies": {}
+    "devDependencies": {
+        "@testcontainers/postgresql": "^12.2.4",
+        "@testcontainers/redis": "^12.2.4",
+        "@testcontainers/toxiproxy": "^12.2.4"
+    }
 }

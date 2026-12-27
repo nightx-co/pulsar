@@ -1,3 +1,5 @@
+SELECT pgmq.create('order_processing_queue');
+
 CREATE TABLE IF NOT EXISTS orders (
     order_id        TEXT PRIMARY KEY,
     customer_email  TEXT NOT NULL,
