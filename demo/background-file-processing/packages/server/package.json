@@ -1,0 +1,28 @@
+{
+    "name": "file-processing-consumer",
+    "module": "index.ts",
+    "type": "module",
+    "private": true,
+    "scripts": {
+        "dev": "tsx watch src/index.ts",
+        "build": "tsc",
+        "start": "node dist/index.js"
+    },
+    "devDependencies": {
+        "@types/express": "^5.0.6",
+        "@types/express-fileupload": "^1.5.1",
+        "@types/node": "^26.6.6",
+        "tsx": "^4.23.15",
+        "typescript": "^7.0.2"
+    },
+    "peerDependencies": {
+        "typescript": "^5"
+    },
+    "dependencies": {
+        "@aws-sdk/client-s3": "^3.1197.0",
+        "dotenv": "^18.0.10",
+        "express": "^5.3.0",
+        "express-fileupload": "^1.6.0",
+        "postgres": "^4.1.1"
+    }
+}

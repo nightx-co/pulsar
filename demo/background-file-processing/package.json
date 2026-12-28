@@ -1,0 +1,15 @@
+{
+    "name": "order-processing-monorepo",
+    "private": true,
+    "workspaces": [
+        "packages/*"
+    ],
+    "scripts": {
+        "dev": "bun run boot.js"
+    },
+    "devDependencies": {
+        "@testcontainers/postgresql": "^12.2.3",
+        "@testcontainers/redis": "^12.2.3",
+        "@testcontainers/toxiproxy": "^12.2.3"
+    }
+}
