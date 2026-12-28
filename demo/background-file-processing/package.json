@@ -1,11 +1,11 @@
 {
-    "name": "order-processing-monorepo",
+    "name": "background-file-processing-monorepo",
     "private": true,
     "workspaces": [
         "packages/*"
     ],
     "scripts": {
-        "dev": "bun run boot.js"
+        "dev": "node boot.js"
     },
     "devDependencies": {
         "@testcontainers/postgresql": "^12.2.3",

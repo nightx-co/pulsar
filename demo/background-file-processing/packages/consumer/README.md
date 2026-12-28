@@ -1,25 +1,25 @@
-# Order Consumer
+# File Consumer
 
-The consumer is responsible for receiving and processing incoming orders from the `pgmq` queue via Pulsar.
+The consumer is responsible for receiving and processing incoming file jobs from the `pgmq` queue via Pulsar.
 
-In this demo, the consumer acts as a background worker that continuously listens for incoming order messages, picks them up, and executes the order processing workflow independently of the application that created them.
+In this demo, the consumer acts as a background worker that continuously listens for incoming file messages, picks them up, and executes the file compression workflow independently of the application that uploaded them.
 
 ### What Does the Consumer Do?
 
-When a new order arrives, the consumer performs the following operations:
+When a new file job arrives, the consumer performs the following operations:
 
-1. **Consume Order:** Receive an order message from Pulsar.
-2. **Validate Order:** Verify the order details and ensure the required information is present.
-3. **Process Order:** Execute the order processing logic, simulating the fulfillment workflow.
-4. **Persist Order:** Insert the order and its items into PostgreSQL.
-5. **Acknowledge Message:** Acknowledge successfully processed messages so they are not unnecessarily processed again.
+1. **Consume Job:** Receive a file job message from Pulsar.
+2. **Fetch File:** Download the file from S3.
+3. **Validate File:** Skip already-compressed files (zip, gz, 7z, ...).
+4. **Compress File:** Gzip the file contents.
+5. **Upload Result:** Store the compressed file back to S3.
+6. **Update Status:** Record status, progress, timing, and result in PostgreSQL.
+7. **Acknowledge Message:** Acknowledge successfully processed messages.
 
-Orders can transition through different states, such as `PENDING`, `PROCESSING`, `COMPLETED`, or `FAILED`, depending on the outcome of the processing workflow.
+Files can transition through states such as `queued`, `processing`, `completed`, or `failed`.
 
 ### Purpose of This Demo
 
-The purpose of this consumer is to demonstrate how Pulsar can decouple order creation from order processing.
+The purpose of this consumer is to demonstrate how Pulsar can decouple file upload from file processing.
 
-Rather than forcing the application to perform all operations synchronously, it can publish an order to pgmq and let Pulsar dispatch it to an independent consumer, which handles the workload in the background.
-
-This approach allows processing workloads to scale independently of the application and provides a foundation for building more sophisticated asynchronous workflows.
+Rather than forcing the application to perform compression synchronously, it can upload a file to S3 and enqueue a job to pgmq, letting Pulsar dispatch it to an independent consumer, which handles the workload in the background.

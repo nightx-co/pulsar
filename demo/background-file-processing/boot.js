@@ -39,7 +39,7 @@ const COLORS = {
     infrastructure: "\x1b[33m", // yellow
     consumer: "\x1b[36m",       // cyan
     pulsar: "\x1b[35m",         // magenta
-    "application-server": "\x1b[32m", // green
+    server: "\x1b[32m", // green
     boot: "\x1b[34m",           // blue
 };
 const RESET = "\x1b[0m";
@@ -130,6 +130,10 @@ function appendLog(source, chunk) {
     }
 
     allBuffer.push(stamped);
+    if (!process.stdout.isTTY) {
+      console.log(stamped.replace(/\x1b\[[0-9;]*m/g, ""));
+    }
+
     if (allBuffer.length > MAX_LINES_PER_SERVICE * 2) {
       allBuffer.shift();
     }
@@ -185,7 +189,7 @@ function renderChrome() {
     })
     .join(" ");
 
-  const header = `${BOLD}Order Processing Console${RESET}  ${DIM}(1-4: tab, 0/a: all, ↑/↓/PgUp/PgDn: scroll, c: clear, Ctrl+C: quit)${RESET}`;
+  const header = `${BOLD}Background File Processing Console${RESET}  ${DIM}(1-4: tab, 0/a: all, ↑/↓/PgUp/PgDn: scroll, c: clear, Ctrl+C: quit)${RESET}`;
 
   const bufState = getActiveBufferState();
   const clampedOffset = clampScrollOffset(bufState.lines.length, viewHeight, bufState.offset);

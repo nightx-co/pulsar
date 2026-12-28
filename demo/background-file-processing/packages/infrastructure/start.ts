@@ -18,7 +18,7 @@ function parseBoolEnv(value: string | undefined, fallback: boolean): boolean {
 
 function parseIntEnv(value: string | undefined, fallback: number): number {
     if (value === undefined) return fallback;
-    const parsed = Number.parseInt(value, 10);
+    const parsed = /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
     return Number.isFinite(parsed) ? parsed : fallback;
 }
 
@@ -29,6 +29,8 @@ const toxicConfig = {
     pgJitterMs: parseIntEnv(process.env.PG_JITTER_MS, 150),
     redisLatencyMs: parseIntEnv(process.env.REDIS_LATENCY_MS, 360),
     redisJitterMs: parseIntEnv(process.env.REDIS_JITTER_MS, 100),
+    s3LatencyMs: parseIntEnv(process.env.S3_LATENCY_MS, 360),
+    s3JitterMs: parseIntEnv(process.env.S3_JITTER_MS, 100),
 }
 
 const accessKeyId = 'bfp';
@@ -192,8 +194,8 @@ try {
                 stream : "downstream",
                 toxicity : 1.0,
                 attributes : {
-                    latency : toxicConfig.pgLatencyMs,
-                    jitter : toxicConfig.pgJitterMs,
+                    latency : toxicConfig.s3LatencyMs,
+                    jitter : toxicConfig.s3JitterMs,
                 }
             })
 
