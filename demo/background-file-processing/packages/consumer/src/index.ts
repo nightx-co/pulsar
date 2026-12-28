@@ -31,8 +31,18 @@ const worker = new Worker<Job>('file-zipper',
 
             await fileOperation.progress(key, 40);
 
-            const zipped = await zipFile(rawBytes, bucketKey, key);
+            const zipResult = await zipFile(rawBytes, bucketKey, key);
+            
+            if(zipResult.status == "skipped") {
+                const durationMs = Date.now() - started;
+                await fileOperation.failed(key, durationMs, `already compressed`);
+                job.ack(true);
+                return;
+            }
+            
             await fileOperation.progress(key, 80);
+
+            const zipped = zipResult.file;
 
             await uploadZipFileToBucket(zipped);
             const durationMs = Date.now() - started;

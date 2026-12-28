@@ -36,7 +36,7 @@ curl -X POST "http://localhost:3000/upload" -F "file1=@a.txt" -F "file2=@b.txt"
 curl "http://localhost:3000/stat"
 ```
 
-Returns counts of incoming and processed files in S3.
+Returns counts and object keys under the `incoming/` and `processed/` S3 prefixes; each processed input produces a gzip object and a JSON metadata object.
 
 ## 4. Reset Bucket
 

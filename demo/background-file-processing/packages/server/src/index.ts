@@ -26,7 +26,9 @@ ensureBucket();
 
 app.post('/upload', async (req : Request, res : Response) => {
     try {
-        for(const { data, name, mimetype : contentType, tempFilePath } of Array.from(Object.values(req?.files ?? {})) as UploadedFile[]) {
+        const files = Object.values(req?.files ?? {}).flat() as UploadedFile[];
+
+        for (const { data, name, mimetype: contentType, tempFilePath } of files) {
             const body = tempFilePath ? await fs.readFile(tempFilePath) : data;
 
             const file = { body, name, contentType };

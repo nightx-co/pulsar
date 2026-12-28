@@ -10,7 +10,8 @@
         "start": "node dist/index.js"
     },
     "devDependencies": {
-        "@types/bun": "latest"
+        "@types/bun": "latest",
+        "esbuild": "^0.25.12"
     },
     "peerDependencies": {
         "typescript": "^5"
