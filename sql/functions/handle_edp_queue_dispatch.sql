@@ -9,13 +9,12 @@ DECLARE
     v_lock_key bigint := hashtext(v_queue_name);
     v_acquired boolean;
     v_fencing_token integer;
+    v_now timestamptz := clock_timestamp();
     v_headers jsonb;
     v_payload jsonb;
     v_channel_name text := 'channel_pulsar_event_driven_queue';
 BEGIN
-    v_acquired := pg_try_advisory_xact_lock(v_lock_key);
-
-    IF NOT v_acquired THEN
+    IF NOT pg_try_advisory_xact_lock(v_lock_key) THEN
         RETURN NULL;
     END IF;
 
@@ -36,10 +35,12 @@ BEGIN
         RETURN NULL;
     END IF;
 
-    INSERT INTO pulsar.queue_locks (queue_name, fencing_token, last_valid_token)
-    VALUES (v_queue_name, 1, 0)
+    INSERT INTO pulsar.queue_locks (queue_name, fencing_token, last_valid_token, lock_until)
+    VALUES (v_queue_name, 1, 0, v_now + interval '5 seconds')
     ON CONFLICT (queue_name) DO UPDATE
-        SET fencing_token = pulsar.queue_locks.fencing_token + 1
+        SET fencing_token = pulsar.queue_locks.fencing_token + 1,
+            lock_until = v_now + interval '5 seconds'
+        WHERE pulsar.queue_locks.lock_until <= v_now
     RETURNING fencing_token INTO v_fencing_token;
 
     IF v_fencing_token IS NULL THEN
