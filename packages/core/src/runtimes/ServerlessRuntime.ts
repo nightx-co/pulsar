@@ -172,6 +172,7 @@ export class ServerlessRuntime extends PulsarRuntimeCore {
 
                     if(pooler == "event-driven-pooler") {
                         await cleanupEventDrivenPooler();
+                        await this.storage.ops.resetDispatchLockWindow(queue);
                         continue;
                     }
                 }

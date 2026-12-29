@@ -52,7 +52,19 @@ export class TickEventRepository {
 
             if (queueConfig.pooler === "event-driven-pooler") {
                 await cleanupEventDrivenPooler();
-                return;
+
+                const metrics = await this.ctx.queueService.getSingleQueueMetrics(queue);
+                if (!metrics) {
+                    this.logger.warn(`[Pulsar Persistent] : No metrics returned for queue "${queue}". Skipping remaining cycle checks.`);
+                    return;
+                }
+
+                if (metrics.total === 0) {
+                    this.logger.log(`[Pulsar Persistent] : Queue "${queue}" is empty (total=0). Ending cycle early.`);
+                    await this.ctx.storage.ops.resetDispatchLockWindow(queue);
+                    this.logger.log(`[Pulsar Persistent] : Dispatch lock window reset for queue "${queue}", lock is now expired and new EDP dispatches can run immediately on the next trigger.`);
+                    return;
+                }
             }
 
             await executionContext.runTick(queueConfig);
