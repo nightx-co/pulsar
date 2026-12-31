@@ -1,0 +1,443 @@
+---
+title: Netlify
+description: Deploy the Pulsar engine and consumer client on Netlify Functions and Edge Functions.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+Deploy the **Pulsar engine** and the **Pulsar client** as separate Netlify Functions or Edge Functions.
+
+<Callout type="info">
+    Keep the engine and consumer in separate functions so queue polling and restarts do not compete with job execution.
+</Callout>
+
+<Tabs items={['Engine (Serverless)', 'Engine (Edge)', 'Client (Serverless)']}>
+    <Tab value="Engine (Serverless)">
+        <Steps>
+            <Step>
+                ### Create the Function
+
+                Scaffold a TypeScript Netlify Function under `netlify/functions/` for the engine instance using the CLI. The function name is optional and does not need an instance ID—`pulsar-serverless-1` is just an example name.
+
+                ```bash
+                netlify functions:create --name pulsar-serverless-1 --language typescript --template hello-world
+                ```
+            </Step>
+
+            <Step>
+                ### Configure Storage and Runtime Variables (`storage.ts`)
+
+                Set up storage drivers using an HTTP Redis endpoint (if caching) and a transaction pooler connection string for Postgres.
+
+                ```ts
+                import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from '@nightx.co/pulsar/storage';
+
+                export const timeoutSec = 30;
+                export const instanceId = 'eu-central-1';
+                export const apiKey = Netlify.env.get('PULSAR_API_KEY') ?? '';
+
+                const cacheStorage = new RedisDriver({
+                    protocol: 'http',
+                    url: Netlify.env.get('UPSTASH_REDIS_REST_URL') ?? '',
+                    token: Netlify.env.get('UPSTASH_REDIS_REST_TOKEN') ?? '',
+                });
+
+                const postgresDriver = new PostgresDriver({
+                    connectionString: Netlify.env.get('DATABASE_POOLER_URL') ?? '',
+                    connectionProtocol: 'transactional',
+                });
+
+                export const unifiedStorage = new PulsarUnifiedStorage({
+                    cache: cacheStorage,
+                    db: postgresDriver,
+                    strategy: 'AUTO',
+                });
+                ```
+
+                <Callout type="warn">
+                    Set `timeoutSec` slightly lower than your Netlify function execution timeout so Pulsar can hand off or sustain work before termination. Do not hardcode production API keys or credentials.
+                </Callout>
+            </Step>
+
+            <Step>
+                ### Define Queues (`queue.ts`)
+
+                Create `queue.ts` and configure the target queue and consumer endpoint.
+
+                ```ts
+                import { createQueue } from '@nightx.co/pulsar';
+
+                export const orderQueue = createQueue({
+                    queue: 'order_queue',
+                    type: 'STANDARD',
+                    concurrency: 1,
+                    cycleTickLimit: 10,
+                    maxJobsPerTick: 100_000,
+                    n: 10,
+                    sleep: 10,
+                    profile: 'STANDARD',
+                    pooler: 'interval-driven-pooler',
+                    interventionPolicy: 'inherit',
+                    stateTransitionPolicy: {
+                        enabled: true,
+                        idleTimingProfile: 'RELAXED',
+                    },
+                    consumer: {
+                        type: 'http',
+                        url: 'https://<your-site>.netlify.app/.netlify/functions/pulsar-consumer',
+                        headers: {},
+                    },
+                });
+                ```
+            </Step>
+
+            <Step>
+                ### Build the Engine Factory and Request Handler (`engine.ts`)
+
+                Wrap `new Pulsar(...)` in `getEngine` so Pulsar only wakes the engine when work exists.
+
+                ```ts
+                import { Pulsar, PulsarRuntime } from '@nightx.co/pulsar';
+                import { createPulsarRequestHandler } from '@nightx.co/pulsar/server';
+                import { PulsarLoggerIntegrations } from '@nightx.co/pulsar/integrations';
+                import { orderQueue } from './queue';
+                import { apiKey, instanceId, timeoutSec, unifiedStorage } from './storage';
+
+                const getEngine = (id: string): Pulsar => {
+                    return new Pulsar({
+                        instanceId: id,
+                        apiKey,
+                        runtime: PulsarRuntime.SERVERLESS_VM,
+                        storage: unifiedStorage,
+                        timeoutSec,
+                        queues: [orderQueue],
+                        swarmConfig: {
+                            maxGlobalConcurrency: 100,
+                            globalMaxJobsPerTick: 100_000,
+                        },
+                        engine: {
+                            selfURL: 'https://<your-site>.netlify.app/.netlify/functions/pulsar-engine',
+                            selfInvocationMethod: 'auto_using_pgnet',
+                            selfInvocationIntervalSec: 5,
+                            selfRestartIntervalSec: 10,
+                            healthCheckIntervalSec: 15,
+                            cycleTickLimit: 1000,
+                            tickConcurrency: 'sequential',
+                        },
+                        integrations: [PulsarLoggerIntegrations],
+                        logger: console,
+                    });
+                }
+
+                export const requestHandler = createPulsarRequestHandler({
+                    getEngine,
+                    instanceId,
+                    unifiedStorage,
+                    apiKey,
+                });
+                ```
+            </Step>
+
+            <Step>
+                ### Serve Requests (`index.ts`) and Reconcile Config
+
+                Use `context.waitUntil()` from `@netlify/functions` so background work continues after returning the response.
+
+                ```ts
+                import type { Config, Context } from '@netlify/functions';
+                import { requestHandler } from './engine';
+
+                export const config : Config = {
+                    path: '/api/pulsar-engine',
+                }
+
+                export default async (req: Request, context: Context) => {
+                    context.waitUntil(
+                        (async () => {
+                            await requestHandler.handle(req);
+                        })(),
+                    );
+
+                    return new Response('Success', { status: 200 });
+                }
+                ```
+
+                After deploying, reconcile the configuration:
+
+                ```bash
+                curl -X POST https://<your-site>.netlify.app/api/pulsar-engine/validate_config
+                ```
+
+                Expected response (`200 OK`):
+
+                ```json
+                {
+                    "message": "validate/reconciled"
+                }
+                ```
+            </Step>
+        </Steps>
+    </Tab>
+
+    <Tab value="Engine (Edge)">
+        <Steps>
+            <Step>
+                ### Create the Function
+
+                Scaffold a TypeScript Netlify Function under `netlify/functions/` for the engine instance using the CLI. The function name is optional and does not need an instance ID—`pulsar-edge-1` is just an example name.
+
+                ```bash
+                netlify functions:create --name pulsar-edge-1 --language typescript --template hello-world
+                ```
+            </Step>
+
+            <Step>
+                ### Configure Storage and Runtime Variables (`storage.ts`)
+
+                Set up storage drivers using an HTTP Redis endpoint (if caching) and a transaction pooler connection string for Postgres.
+
+                ```ts
+                import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from '@nightx.co/pulsar/storage';
+
+                export const MAX_ISOLATE_LIFESPAN_SEC = 148; // Keep 1–2s below runtime wall-clock limit (e.g. 150s)
+                export const instanceId = 'eu-central-1';
+                export const apiKey = Netlify.env.get('PULSAR_API_KEY') ?? '';
+
+                // Must live at module scope so isolate timing persists across requests.
+                export const isolate = new IsolateInstance(MAX_ISOLATE_LIFESPAN_SEC);
+
+                const cacheStorage = new RedisDriver({
+                    protocol: 'http',
+                    url: Netlify.env.get('UPSTASH_REDIS_REST_URL') ?? '',
+                    token: Netlify.env.get('UPSTASH_REDIS_REST_TOKEN') ?? '',
+                });
+
+                const postgresDriver = new PostgresDriver({
+                    connectionString: Netlify.env.get('DATABASE_POOLER_URL') ?? '',
+                    connectionProtocol: 'transactional',
+                });
+
+                export const unifiedStorage = new PulsarUnifiedStorage({
+                    cache: cacheStorage,
+                    db: postgresDriver,
+                    strategy: 'AUTO',
+                });
+                ```
+
+                <Callout type="warn">
+                    Set `MAX_ISOLATE_LIFESPAN_SEC` slightly lower than your edge runtime wall-clock limit so Pulsar can hand off or sustain work before termination. Do not hardcode production API keys or credentials.
+                </Callout>
+            </Step>
+
+            <Step>
+                ### Define Queues (`queue.ts`)
+
+                Add `queue.ts` next to `storage.ts` and point `consumer.url` at your consumer function.
+
+                ```ts
+                import { createQueue } from '@nightx.co/pulsar';
+
+                export const orderQueue = createQueue({
+                    queue: 'order_queue',
+                    type: 'STANDARD',
+                    concurrency: 1,
+                    cycleTickLimit: 10,
+                    maxJobsPerTick: 100_000,
+                    n: 10,
+                    sleep: 10,
+                    profile: 'STANDARD',
+                    pooler: 'interval-driven-pooler',
+                    interventionPolicy: 'inherit',
+                    stateTransitionPolicy: {
+                        enabled: true,
+                        idleTimingProfile: 'RELAXED',
+                    },
+                    consumer: {
+                        type: 'http',
+                        url: 'https://<your-site>.netlify.app/.netlify/functions/pulsar-consumer',
+                        headers: {},
+                    },
+                });
+                ```
+            </Step>
+
+            <Step>
+                ### Build the Engine Factory and Request Handler (`engine.ts`)
+
+                Wrap `new Pulsar(...)` in `getEngine` so Pulsar only wakes the engine when work exists. Keep `selfRestartIntervalSec` at `60` or higher so overlapping isolates do not stall restarts.
+
+                ```ts
+                import { Pulsar, PulsarRuntime } from '@nightx.co/pulsar';
+                import { createPulsarRequestHandler } from '@nightx.co/pulsar/server';
+                import { PulsarLoggerIntegrations } from '@nightx.co/pulsar/integrations';
+                import { orderQueue } from './queue';
+                import { apiKey, isolate, unifiedStorage } from './storage';
+
+                const getEngine = (id: string): Pulsar => {
+                    return new Pulsar({
+                        instanceId: id,
+                        apiKey,
+                        runtime: PulsarRuntime.V8_ISOLATE,
+                        storage: unifiedStorage,
+                        isolate,
+                        queues: [orderQueue],
+                        swarmConfig: {
+                            maxGlobalConcurrency: 100,
+                            globalMaxJobsPerTick: 100_000,
+                        },
+                        engine: {
+                            selfURL: 'https://<your-site>.netlify.app/api/pulsar-edge-engine',
+                            selfInvocationMethod: 'auto_using_pgnet',
+                            selfInvocationIntervalSec: 5,
+                            selfRestartIntervalSec: 60,
+                            healthCheckIntervalSec: 15,
+                            cycleTickLimit: 1000,
+                            tickConcurrency: 'sequential',
+                        },
+                        integrations: [PulsarLoggerIntegrations],
+                        logger: console,
+                    });
+                }
+
+                export const requestHandler = createPulsarRequestHandler({
+                    getEngine,
+                    instanceId,
+                    unifiedStorage,
+                    isolate,
+                    apiKey,
+                });
+                ```
+            </Step>
+
+            <Step>
+                ### Serve Requests (`index.ts`) and Reconcile Config
+
+                Pass `requestHandler.handle(req)` into `context.waitUntil()` so background ticks survive the HTTP response.
+
+                ```ts
+                import type { Config, Context } from '@netlify/edge-functions';
+                import { requestHandler } from './engine';
+
+                export const config : Config = {
+                    path: '/api/pulsar-edge-engine',
+                }
+
+                export default async (req: Request, context: Context) => {
+                    context.waitUntil(
+                        (async () => {
+                            await requestHandler.handle(req);
+                        })(),
+                    );
+
+                    return new Response('Success', { status: 200 });
+                }
+                ```
+
+                After deploying, reconcile the configuration:
+
+                ```bash
+                curl -X POST https://<your-site>.netlify.app/api/pulsar-edge-engine/validate_config
+                ```
+
+                Expected response (`200 OK`):
+
+                ```json
+                {
+                    "message": "validate/reconciled"
+                }
+                ```
+            </Step>
+        </Steps>
+    </Tab>
+
+    <Tab value="Client (Serverless)">
+        <Steps>
+            <Step>
+                ### Match Storage, Queue, and API Key (`storage.ts`)
+
+                Use the same `apiKey`, `queue`, and storage configuration (including Redis if enabled on the engine) as your Pulsar instance.
+
+                ```ts
+                import {
+                    HttpWorker,
+                    PostgresDriver,
+                    PulsarUnifiedStorage,
+                    RedisDriver
+                } from '@nightx.co/pulsar-client';
+
+                const queue = 'order_queue';
+                const apiKey = Netlify.env.get('PULSAR_API_KEY') ?? '';
+
+                const cacheStorage = new RedisDriver({
+                    protocol: 'http',
+                    url: Netlify.env.get('UPSTASH_REDIS_REST_URL') ?? '',
+                    token: Netlify.env.get('UPSTASH_REDIS_REST_TOKEN') ?? '',
+                });
+
+                const postgresDriver = new PostgresDriver({
+                    connectionString: Netlify.env.get('DATABASE_POOLER_URL') ?? '',
+                    connectionProtocol: 'transactional',
+                });
+
+                const unifiedStorage = new PulsarUnifiedStorage({
+                    cache: cacheStorage,
+                    db: postgresDriver,
+                    strategy: 'AUTO',
+                });
+
+                export const httpWorker = new HttpWorker(queue, {
+                    apiKey,
+                    storage: unifiedStorage,
+                    concurrency: 1,
+                    logger: console,
+                });
+                ```
+
+                <Callout type="info">
+                    Prefer `HttpWorker` on serverless runtimes. Only use `DependentWorker` if storage cannot be initialized on the consumer side and lower throughput is acceptable.
+                </Callout>
+            </Step>
+
+            <Step>
+                ### Handle Incoming Requests (`index.ts`) with `waitUntil`
+
+                Buffer the incoming request body before returning the response so background handling does not race with stream teardown.
+
+                ```ts
+                import type { Config, Context } from '@netlify/functions';
+                import { httpWorker } from './storage';
+
+                export const config: Config = {
+                    path: '/api/pulsar-consumer',
+                };
+
+                export default async (req: Request, context: Context) => {
+                    const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+                    const buffered = new Request(req.url, {
+                        method: req.method,
+                        headers: req.headers,
+                        body: hasBody ? await req.arrayBuffer() : undefined,
+                    });
+
+                    context.waitUntil(
+                        httpWorker.handle(buffered, async (job) => {
+                            await job.ack(true);
+                        }),
+                    );
+
+                    return new Response('Success', { status: 200 });
+                };
+                ```
+            </Step>
+        </Steps>
+    </Tab>
+</Tabs>
+
+## References
+
+- [Netlify Functions API Reference](https://docs.netlify.com/build/functions/api/)
+- [Netlify Edge Functions declarations](https://docs.netlify.com/build/edge-functions/declarations/)
+- [Netlify Get started with Edge Functions](https://docs.netlify.com/build/edge-functions/get-started/)
+- [Netlify Edge Functions API Reference](https://docs.netlify.com/build/edge-functions/api/)

@@ -1,0 +1,101 @@
+---
+title: NATS
+description: Publish Pulsar queue batches to a NATS subject from a callback consumer and manage worker slot release.
+---
+
+Dispatch queue batches to a NATS subject from a `callback` consumer. The handler acts as a publisher that emits the batch context to the subject while downstream NATS subscribers receive the payload along with `workerId` to process the jobs.
+
+## Basic NATS Dispatch Handler
+
+Connect your NATS client before calling `createQueue`, then publish each batch inside `handler(context)`:
+
+```ts
+import { createQueue } from '@nightx.co/pulsar';
+import { connect, StringCodec } from 'nats';
+
+const sc = StringCodec();
+const natsConnection = await connect({
+    servers: process.env.NATS_SERVERS ?? 'nats://127.0.0.1:4222',
+})
+
+createQueue({
+    queue: 'your-queue',
+    consumer: {
+        type: 'callback',
+        async handler(context) {
+            const { payload, queue, attempts, autoFree, timestamp, workerId } = context;
+
+            natsConnection.publish(
+                'pulsar.job.dispatch',
+                sc.encode(
+                    JSON.stringify({
+                        workerId,
+                        jobs: payload,
+                        queue,
+                        timestamp,
+                        attempts,
+                    })
+                )
+            )
+
+            await autoFree();
+        },
+    }
+});
+
+```
+
+## Worker Slot Release
+
+Publishing to NATS only hands off the batch to downstream subscribers. The engine still needs an explicit release signal so worker slots do not stay occupied and stall the queue.
+
+You can release the worker in either of two ways:
+
+1. **Automatic release in the handler (`autoFree`):** Await `autoFree()` right after publishing so the engine deregisters the worker from the handler side.
+2. **Manual release on the subscriber:** If your NATS subscriber or service owns lifecycle cleanup after processing (using `workerId` from the message), deregister the worker directly through your storage repository:
+
+```ts
+await unifiedStorage.repository.deregisterWorker(workerId);
+```
+
+* Do not omit both: leaving `autoFree()` unused and skipping manual deregistration on the subscriber exhausts worker slots and stops new batches from dispatching.
+* Handle errors intentionally: wrap publish and release logic according to your retry policy so failed dispatches do not silently strand workers or drop jobs.
+
+## Manual Worker Deregistration on the Subscriber
+
+When you skip `autoFree()` in the callback handler, your NATS subscriber owns the worker slot lifecycle. After decoding the message and reading `workerId`, deregister the worker through the storage repository.
+
+```ts
+import { PulsarUnifiedStorage, RedisDriver, PostgresDriver } from '@nightx.co/pulsar';
+import { StringCodec, type Msg } from 'nats';
+
+const sc = StringCodec();
+
+// Drivers and storage configuration must match the Pulsar instance except for the protocol.
+const unifiedStorage = new PulsarUnifiedStorage({
+    cache: cacheStorage,
+    db: postgresDriver,
+    strategy: 'AUTO',
+})
+
+export async function handleNatsBatch(msg: Msg) {
+    const { workerId, jobs } = JSON.parse(sc.decode(msg.data)) as {
+        workerId: string;
+        jobs: unknown;
+    }
+
+    try {
+        await processJobs(jobs);
+    }
+    finally {
+        await unifiedStorage.repository.deregisterWorker(workerId);
+    }
+}
+
+async function processJobs(_jobs: unknown) {
+    // Delegate batch processing to your domain service.
+}
+
+```
+
+* Run `deregisterWorker(workerId)` inside `finally` so a failed batch does not permanently strand the worker slot.

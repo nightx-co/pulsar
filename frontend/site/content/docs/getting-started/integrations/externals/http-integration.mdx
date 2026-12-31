@@ -1,0 +1,57 @@
+---
+title: HTTP
+description: Dispatch Pulsar queue batches to an HTTP endpoint using a callback consumer and manage worker slot release.
+---
+
+Dispatch queue batches from a callback consumer to an external HTTP endpoint without introducing a separate integration class. The handler receives the batch context directly, posts the payload to your target service, and manages worker slot release so the queue does not stall.
+
+## Basic Dispatch Handler
+
+Configure a queue with `consumer.type: "callback"` and forward the batch fields in `handler(context)`:
+
+```ts
+import { createQueue } from '@nightx.co/pulsar';
+
+createQueue({
+    queue: 'your-queue-name',
+    consumer: {
+        type: 'callback',
+        async handler(context) {
+            const { payload, queue, attempts, autoFree, timestamp, workerId } = context;
+
+            await fetch('[https://example.com/dispatch](https://example.com/dispatch)', {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                },
+                body: JSON.stringify({
+                    workerId,
+                    jobs: payload,
+                    queue,
+                    timestamp,
+                    attempts,
+                })
+            });
+
+            await autoFree();
+        },
+    }
+})
+
+```
+
+## Worker Slot Release
+
+Worker deregistration is critical on HTTP dispatch handlers. Because the HTTP call only hands the batch to the remote endpoint leaving consumption, retries or acknowledgments to that service the worker slot must be released explicitly so the queue can accept the next batch.
+
+You can release the worker in either of two ways:
+
+1. **Automatic release in the handler (`autoFree`):** Await `autoFree()` right after the `fetch` call so the engine deregisters the worker from the handler side.
+2. **Manual release on the host endpoint:** If your remote endpoint owns worker lifecycle cleanup (using the `workerId` included in the dispatch payload), deregister it directly through your storage repository:
+
+```ts
+await unifiedStorage.repository.deregisterWorker(workerId);
+```
+
+* **Do not omit both:** Leaving `autoFree` unused and skipping manual deregistration on the host endpoint leaves the worker slot occupied. Once slots fill up, the queue stalls and stops dispatching new batches.
+* **Handle errors intentionally:** Wrap the `fetch` and release step according to your retry policy so failed requests do not silently strand workers or drop batches.

@@ -1,0 +1,50 @@
+---
+title: Direct Dispatch
+description: Process Pulsar queue batches directly in memory from a callback handler without network transport overhead.
+---
+
+> **Planned consumer mode:** A direct in memory consumer that reads from RAM without HTTP or WebSocket transport may be added in a future release based on community feedback. Use a callback consumer to invoke an in process function directly until then.
+
+Process batches inside the same runtime without serializing payloads over HTTP or a message broker. The callback handler calls an in-memory function directly—either inline or in the same module—keeping latency minimal for co-located workloads.
+
+## Direct In Process Handler
+
+Define the worker function in the same file (or module) and invoke it asynchronously from `handler(context)`:
+
+```ts
+import { createQueue } from '@nightx.co/pulsar';
+
+async function processJobs(jobs, queue) {
+    // code
+}
+
+createQueue({
+    queue: 'q_1',
+    consumer: {
+        type: 'callback',
+        async handler(context) {
+            const { payload, queue, autoFree } = context;
+
+            try {
+                await processJobs(payload, queue);
+            }
+            finally {
+                await autoFree();
+            }
+        },
+    }
+})
+
+```
+## Worker Slot Release
+
+Because execution stays inside the same process, call `await autoFree()` after your in-memory function finishes so the slot returns to the pool:
+
+* Put `await autoFree()` in a `finally` block (or after confirmed completion) so a thrown error does not strand the worker slot.
+* Only skip `autoFree()` inside the handler if a separate lifecycle coordinator owns `workerId` cleanup, which is uncommon for single-process execution.
+
+## Trade-offs & Roadmap
+
+* **Zero serialization hop:** Avoids JSON encoding, connection pools and broker round trips, making it well suited for low latency local execution.
+* **Shared process fate:** Crashes, out-of-memory kills or event loop blocking affect both the engine and job execution simultaneously.
+* **Future direct consumer:** Planned future patches aim to introduce a native i -memory consumer that reads directly from RAM without transport layers or external broker dependencies.

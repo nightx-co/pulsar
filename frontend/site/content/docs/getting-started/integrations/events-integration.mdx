@@ -1,0 +1,142 @@
+---
+title: Events
+description: Integrate Pulsar engine events with external systems using direct forwarding or a queued adapter.
+---
+
+> **Not yet available:** The event integration is not shipped in the current Pulsar release. This page documents the planned integration for a future update. Event names, payload fields, and registration details may change before release.
+
+The event integration lets your application react to activity inside the engine, such as a queue emptying, a job arriving, or the engine restarting. Handlers are invoked synchronously as events are emitted.
+
+## Register the integration
+
+Import the integration from the package's integrations entry point and add it to your engine:
+
+```ts
+import { Pulsar } from "@nightx.co/pulsar";
+import { PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
+
+const engine = new Pulsar({
+    ...others,
+    integrations: [PulsarEventsIntegrations],
+    events: {
+        "queue.empty": (event) => {
+            console.log(`Queue ${event.queue} emptied at ${event.timestamp}`);
+        },
+        "queue.job.arrived": (event) => {
+            console.log(`New job ${event.context.jobId} in ${event.queue}`);
+        }
+    }
+});
+```
+
+Only the events you subscribe to are delivered to your handlers.
+
+## Handler object
+
+The `events` option accepts an object whose keys are event names and whose values are handler functions. A factory keeps that object consistent when several events should share the same handler:
+
+```ts
+type EventHandler = (event: Event) => void;
+
+export function createEventHandlers(handle: EventHandler) {
+    return {
+        "queue.empty": handle,
+        "queue.job.arrived": handle,
+        "queue.job.dispatched": handle,
+        "queue.job.completed": handle,
+        "queue.job.failed": handle,
+        "job.retried": handle,
+        "job.dead-lettered": handle,
+        // ...etc
+    }
+}
+```
+
+Pass the returned object to the engine:
+
+```ts
+import { Pulsar } from "@nightx.co/pulsar";
+import { PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
+
+const events = createEventHandlers((event) => {
+    console.log(event.type, {
+        queue: event.queue,
+        context: event.context,
+        at: event.timestamp
+    });
+});
+
+const engine = new Pulsar({
+    ...others,
+    integrations: [PulsarEventsIntegrations],
+    events
+});
+```
+
+Subscribe only to the events you need by returning a smaller object from the factory, or by writing the event map directly.
+
+## Class adapter
+
+Use a class adapter when events arrive in bursts or when you need to buffer, redact, deduplicate, or flush before shutdown. Implement `IEvents` and push incoming events into a queue:
+
+```ts
+import type { IEvents, Event } from "@nightx.co/pulsar";
+
+export class EngineEvents implements IEvents {
+    constructor() {}
+
+    onQueueEmpty(event: Event) {
+        
+    }
+
+    onJobArrived(event: Event) {}
+
+    onJobCompleted(event: Event) {}
+
+    onJobFailed(event: Event) {}
+}
+```
+
+Wire the adapter into the engine and flush pending events during shutdown:
+
+```ts
+import { Pulsar } from "@nightx.co/pulsar";
+import { PulsarEventsIntegrations } from "@nightx.co/pulsar/integrations";
+
+const events = new EngineEvents();
+
+const engine = new Pulsar({
+    ...others,
+    integrations: [PulsarEventsIntegrations],
+    events,
+});
+
+process.on("SIGTERM", async () => {
+    await events.flush();
+    process.exit(0);
+});
+```
+
+## Available events
+
+The following events are planned for the initial release:
+
+| Event | Emitted when | Context includes |
+| --- | --- | --- |
+| `engine.started` | The engine finishes starting | Instance ID, runtime information |
+| `engine.restarted` | The engine is restarted | Previous uptime, restart reason |
+| `engine.stopped` | The engine begins shutting down | Shutdown reason, active queue count |
+| `queue.created` | A queue is registered | Queue name, queue options |
+| `queue.empty` | A queue finishes dispatching all pending jobs | Queue name, dispatch count, empty time |
+| `queue.job.arrived` | A new job is added to a queue | Queue name, job ID, job payload |
+| `queue.job.dispatched` | A job is handed to a worker | Queue name, job ID, worker ID |
+| `queue.job.completed` | A job finishes successfully | Queue name, job ID, duration |
+| `queue.job.failed` | A job throws or rejects | Queue name, job ID, error details |
+| `job.retried` | A failed job is scheduled for another attempt | Job ID, attempt number, next run time |
+| `job.dead-lettered` | A job exceeds its retry limit | Job ID, failure reason, original queue |
+
+...etc
+
+## Availability
+
+The event integration is planned for a future Pulsar release. Until then, engine activity can be observed through logs and existing runtime output. Check the release notes for the shipped integration name and final event catalog.
