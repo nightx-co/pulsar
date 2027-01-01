@@ -1,0 +1,110 @@
+---
+title: Kafka
+description: Publish Pulsar queue batches to a Kafka topic from a callback consumer and manage worker slot release.
+---
+
+Dispatch queue batches to a Kafka topic from a `callback` consumer. The handler acts as a Kafka producer emitting the batch context to the topic while downstream Kafka consumers receive the payload along with `workerId` to process the jobs.
+
+## Basic Kafka Dispatch Handler
+
+Initialize your Kafka client and producer above `createQueue`, then publish each batch inside `handler(context)`:
+
+```ts
+import { createQueue } from '@nightx.co/pulsar';
+import { Kafka } from 'kafkajs';
+
+const kafka = new Kafka({
+    clientId: 'pulsar-dispatcher',
+    brokers: ['broker-1:9092'],
+})
+
+const producer = kafka.producer();
+await producer.connect();
+
+createQueue({
+    queue: 'your-queue',
+    consumer: {
+        type: 'callback',
+        async handler(context) {
+            const { payload, queue, attempts, autoFree, timestamp, workerId } = context;
+
+            await producer.send({
+                topic: 'pulsar-job-dispatch',
+                messages: [
+                    {
+                        key: workerId,
+                        value: JSON.stringify({
+                            workerId,
+                            jobs: payload,
+                            queue,
+                            timestamp,
+                            attempts,
+                        })
+                    },
+                ]
+            })
+
+            await autoFree();
+        },
+    }
+})
+
+```
+## Worker Slot Release
+
+Worker deregistration follows the same rules as HTTP dispatch. Producing to Kafka hands off execution to downstream consumers, so the engine still needs an explicit release signal before the queue can accept subsequent batches.
+
+You can release the worker in either of two ways:
+
+1. **Automatic release in the handler (`autoFree`):** Await `autoFree()` right after `producer.send(...)` so the engine deregisters the worker immediately after producing.
+2. **Manual release on the consumer:** If your Kafka consumer or remote server owns lifecycle cleanup after processing (using the `workerId` from the message), deregister the worker directly through your storage repository:
+
+```ts
+await unifiedStorage.repository.deregisterWorker(workerId);
+```
+
+* **Do not omit both:** Skipping `autoFree()` in the handler and failing to deregister on the consumer leaves worker slots occupied, eventually stalling the queue.
+* **Handle errors intentionally:** Wrap `producer.send(...)` and slot release according to your retry policy so failed produces do not silently strand workers or drop batches.
+
+
+## Manual Worker Deregistration
+
+When you skip `autoFree()` inside the callback handler, your Kafka consumer owns the worker slot lifecycle. After parsing the message and reading `workerId`, deregister the worker through the storage repository so the queue can accept future batches.
+
+Keep the consumer's storage wiring aligned with the Pulsar engine's `PulsarUnifiedStorage` configuration—matching cache driver, database driver, and strategy—changing only the transport protocol if your consumer environment requires it.
+
+```ts
+import { PulsarUnifiedStorage } from '@nightx.co/pulsar';
+
+// Drivers and storage configuration must match the Pulsar instance except for the protocol.
+const unifiedStorage = new PulsarUnifiedStorage({
+    cache: cacheStorage,
+    db: postgresDriver,
+    strategy: 'AUTO',
+})
+
+export async function handleConsumedBatch(rawValue: string | null) {
+    if (!rawValue) {
+        return;
+    }
+
+    const { workerId, jobs } = JSON.parse(rawValue) as {
+        workerId: string;
+        jobs: unknown;
+    }
+
+    try {
+        await processJobs(jobs);
+    }
+    finally {
+        await unifiedStorage.repository.deregisterWorker(workerId);
+    }
+}
+
+async function processJobs(_jobs: unknown) {
+    // Delegate batch processing to your domain service.
+}
+
+```
+
+* Run `deregisterWorker(workerId)` inside `finally` so a failed batch does not permanently strand the worker slot.

@@ -14,6 +14,7 @@ export interface IPulsarPostgresEngineOperationRepository {
     addRestart(queues : EngineQueuesConfig[]): Promise<void>;
     deleteRestart(queue: string): Promise<void>;
     checkFencingTokenValidity(queue : string, token : string | number) : Promise<boolean>;
+    resetDispatchLockWindow(queueName? : string) : Promise<void>;
     verifyAndSyncConfiguration(host : string, instanceId : string, url : string, configurations : IConfigurationObject) : Promise<IConfigSyncResult>;
     subscribeToDatabaseEvents<T extends unknown>(channel : string, onEvent : (event : T) => Promise<void>, onListen?: () => void) : Promise<void>;
     unsubscribeFromDatabaseEvents(channel : string) : Promise<void>;
@@ -135,7 +136,23 @@ export class PostgresEngineOperationRepository implements IPulsarPostgresEngineO
         return isValid;
     }
 
-    async verifyAndSyncConfiguration (host : 'PULSAR_STANDALONE' | 'NEBULA_CLUSTER', instanceId : string, url : string, configurations : IConfigurationObject) : Promise<IConfigSyncResult> {
+    async resetDispatchLockWindow(queueName? : string) {
+        if(queueName) {
+            await this.sql`
+                UPDATE pulsar.queue_locks
+                SET lock_until = '-infinity'::timestamptz
+                WHERE queue_name = ${queueName}
+            `;
+            return;
+        }
+
+        await this.sql`
+            UPDATE pulsar.queue_locks
+            SET lock_until = '-infinity'::timestamptz
+        `;
+    }
+
+    async verifyAndSyncConfiguration (host : 'PULSAR_STANDALONE', instanceId : string, url : string, configurations : IConfigurationObject) : Promise<IConfigSyncResult> {
         const configJsonb = this.sql.json(configurations as any);
 
         return await this.sql.begin(async (sql) => {

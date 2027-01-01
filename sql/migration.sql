@@ -6,26 +6,35 @@ BEGIN;
 DO $$
 DECLARE
     v_installed_version TEXT;
+    v_installed_parts INT[];
+    v_required_parts  INT[] := ARRAY[1, 6, 4];
 BEGIN
     CREATE EXTENSION IF NOT EXISTS pg_cron;
     CREATE EXTENSION IF NOT EXISTS pg_net;
     CREATE EXTENSION IF NOT EXISTS pgmq;
-    
-    -- Ensure pg_cron extension exists
+
     IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
         RAISE EXCEPTION 'Prerequisite Failed: "pg_cron" extension is not installed.';
     END IF;
 
-    -- Fetch installed version
     SELECT extversion INTO v_installed_version
     FROM pg_extension
     WHERE extname = 'pg_cron';
 
-    -- Enforce minimum version 1.6.4
-    IF v_installed_version < '1.6.4' THEN
+    SELECT ARRAY(
+        SELECT COALESCE(NULLIF(regexp_replace(part, '[^0-9].*$', ''), '')::INT, 0)
+        FROM unnest(string_to_array(COALESCE(v_installed_version, '0'), '.')) AS part
+    ) INTO v_installed_parts;
+
+    WHILE array_length(v_installed_parts, 1) < array_length(v_required_parts, 1) LOOP
+        v_installed_parts := array_append(v_installed_parts, 0);
+    END LOOP;
+
+    IF v_installed_parts < v_required_parts THEN
         RAISE EXCEPTION 'Prerequisite Failed: "pg_cron" version must be >= 1.6.4 (Currently installed: %). Aborting installation.', v_installed_version;
     END IF;
 END $$;
+
 
 -- ==========================================
 -- 1. SCHEMA & PERMISSIONS SETUP
@@ -58,7 +67,7 @@ ALTER USER postgres SET search_path TO pulsar, public;
 -- ==========================================
 
 -- 2.1 Restart Table
-CREATE TABLE IF NOT EXISTS pulsar.pulsar_restart (
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.pulsar_restart (
     id          BIGSERIAL PRIMARY KEY,
     queue_name TEXT NOT NULL UNIQUE,
     type        TEXT,
@@ -66,10 +75,16 @@ CREATE TABLE IF NOT EXISTS pulsar.pulsar_restart (
     owner       TEXT DEFAULT 'engine' NOT NULL
 );
 
-
 -- 2.2 Health Check Table
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.interventions (
+    id          BIGSERIAL PRIMARY KEY,
+    queue       TEXT NOT NULL CONSTRAINT interventions_queue_key UNIQUE,
+    stop        BOOLEAN NOT NULL DEFAULT false
+);
+
+-- 2.3 Health Check Table
 DROP TABLE IF EXISTS pulsar.health_check;
-CREATE TABLE IF NOT EXISTS pulsar.health_check (
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.health_check (
     id                        INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     last_health_checked_at  TIMESTAMPTZ
 );
@@ -81,16 +96,18 @@ CREATE SEQUENCE IF NOT EXISTS pulsar.unlogged_queue_locks_fencing_token_seq
     NO MAXVALUE
     CACHE 1;
 
+-- 2.4 Queue Locks Table
 DROP TABLE IF EXISTS pulsar.queue_locks;
-CREATE TABLE IF NOT EXISTS pulsar.queue_locks (
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.queue_locks (
     queue_name        TEXT PRIMARY KEY,
     fencing_token    INTEGER NOT NULL DEFAULT 1,
-    last_valid_token INTEGER DEFAULT 0
+    last_valid_token INTEGER DEFAULT 0,
+    lock_until       TIMESTAMPTZ NOT NULL
 );
 
--- 2.3 Unlogged Queue Cacbe Table
+-- 2.5 Queue Cacbe Table
 DROP TABLE IF EXISTS pulsar.queue_cache;
-CREATE TABLE IF NOT EXISTS pulsar.queue_cache (
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.queue_cache (
     key         VARCHAR,
     field       VARCHAR,
     value       VARCHAR NOT NULL,
@@ -98,16 +115,18 @@ CREATE TABLE IF NOT EXISTS pulsar.queue_cache (
     PRIMARY KEY (key, field)
 );
 
+-- 2.6 Pool Entries Table
 DROP TABLE IF EXISTS pulsar.pool_queue_entries;
-CREATE TABLE IF NOT EXISTS pulsar.pool_queue_entries (
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.pool_queue_entries (
     id         INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     queue      TEXT NOT NULL,
     created_at TIMESTAMPTZ,
     payload    JSONB NOT NULL
 );
 
+-- 2.7 Meta Table
 DROP TABLE IF EXISTS pulsar.meta;
-CREATE TABLE IF NOT EXISTS pulsar.meta (
+CREATE UNLOGGED TABLE IF NOT EXISTS pulsar.meta (
     id             INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     host           pulsar.HOST NOT NULL,
     version        VARCHAR(50) NOT NULL,
@@ -335,25 +354,24 @@ $$ LANGUAGE sql VOLATILE;
 
 DROP FUNCTION IF EXISTS pulsar.get_single_queue_metrics(TEXT) CASCADE;
 
-CREATE OR REPLACE FUNCTION pulsar.get_single_queue_metrics(target_queue TEXT) 
+CREATE OR REPLACE FUNCTION pulsar.get_single_queue_metrics(target_queue TEXT)
 RETURNS TABLE (
-    queue_name      TEXT,
-    ready_jobs      BIGINT,
-    delayed_jobs    BIGINT,
-    total_jobs      BIGINT,
-    next_visible_at  TIMESTAMPTZ
-) LANGUAGE plpgsql AS $$
+    queue_name TEXT,
+    ready_jobs BIGINT,
+    delayed_jobs BIGINT,
+    total_jobs BIGINT,
+    next_visible_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql AS $$
 BEGIN
-    queue_name := target_queue;
-
     RETURN QUERY EXECUTE format(
-        'SELECT 
+        'SELECT
             %L::TEXT,
-            COALESCE(COUNT(*) FILTER (WHERE vt <= clock_timestamp()), 0),
-            COALESCE(COUNT(*) FILTER (WHERE vt > clock_timestamp()), 0),
-            COALESCE(COUNT(*), 0),
-            MIN(vt) FILTER (WHERE vt > clock_timestamp())
-         FROM pgmq.%I', 
+            COUNT(*) FILTER (WHERE vt <= clock_timestamp()),
+            COUNT(*) FILTER (WHERE vt > clock_timestamp() AND read_ct = 0),
+            COUNT(*),
+            MIN(vt) FILTER (WHERE vt > clock_timestamp() AND read_ct = 0)
+        FROM pgmq.%I',
         target_queue,
         'q_' || target_queue
     );
@@ -371,13 +389,12 @@ DECLARE
     v_lock_key bigint := hashtext(v_queue_name);
     v_acquired boolean;
     v_fencing_token integer;
+    v_now timestamptz := clock_timestamp();
     v_headers jsonb;
     v_payload jsonb;
     v_channel_name text := 'channel_pulsar_event_driven_queue';
 BEGIN
-    v_acquired := pg_try_advisory_xact_lock(v_lock_key);
-
-    IF NOT v_acquired THEN
+    IF NOT pg_try_advisory_xact_lock(v_lock_key) THEN
         RETURN NULL;
     END IF;
 
@@ -398,10 +415,12 @@ BEGIN
         RETURN NULL;
     END IF;
 
-    INSERT INTO pulsar.queue_locks (queue_name, fencing_token, last_valid_token)
-    VALUES (v_queue_name, 1, 0)
+    INSERT INTO pulsar.queue_locks (queue_name, fencing_token, last_valid_token, lock_until)
+    VALUES (v_queue_name, 1, 0, v_now + interval '5 seconds')
     ON CONFLICT (queue_name) DO UPDATE
-        SET fencing_token = pulsar.queue_locks.fencing_token + 1
+        SET fencing_token = pulsar.queue_locks.fencing_token + 1,
+            lock_until = v_now + interval '5 seconds'
+        WHERE pulsar.queue_locks.lock_until <= v_now
     RETURNING fencing_token INTO v_fencing_token;
 
     IF v_fencing_token IS NULL THEN

@@ -1,0 +1,452 @@
+---
+title: Vercel
+description: Deploy the Pulsar engine and consumer client on Vercel Functions.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+import { Step, Steps } from 'fumadocs-ui/components/steps';
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+Deploy the **Pulsar engine** and the **Pulsar client**  as separate Vercel Functions.
+
+<Callout type="info">
+    Keep the engine and consumer in separate functions so queue polling and restarts do not compete with job execution.
+</Callout>
+
+<Tabs items={['Engine (Serverless)', 'Engine (Edge)', 'Client (Serverless)',]}>
+    <Tab value="Engine (Serverless)">
+        <Steps>
+            <Step>
+                ### Create the Function
+
+                Create a new Node.js/TypeScript Vercel Function for the engine instance. Use an instance ID to isolate independent work processes per region or workload.
+            </Step>
+
+            <Step>
+                ### Configure Storage and Runtime Variables (`storage.ts`)
+
+                Set up storage drivers using an HTTP Redis endpoint (if caching) and a transaction pooler connection string for Postgres.
+
+                ```ts
+                import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from '@nightx.co/pulsar/storage';
+
+                export const timeoutSec = 30;
+                export const instanceId = 'eu-central-1';
+                export const apiKey = process.env.PULSAR_API_KEY ?? '';
+
+                const cacheStorage = new RedisDriver({
+                    protocol: 'http',
+                    url: process.env.UPSTASH_REDIS_REST_URL ?? '',
+                    token: process.env.UPSTASH_REDIS_REST_TOKEN ?? '',
+                });
+
+                const postgresDriver = new PostgresDriver({
+                    connectionString: process.env.DATABASE_POOLER_URL ?? '',
+                    connectionProtocol: 'transactional',
+                });
+
+                export const unifiedStorage = new PulsarUnifiedStorage({
+                    cache: cacheStorage,
+                    db: postgresDriver,
+                    strategy: 'AUTO',
+                });
+                ```
+
+                <Callout type="warn">
+                    Set `timeoutSec` slightly lower than your Vercel function execution timeout so Pulsar can hand off or sustain work before termination. Do not hardcode production API keys or credentials.
+                </Callout>
+            </Step>
+
+            <Step>
+                ### Define Queues (`queue.ts`)
+
+                Create `queue.ts` and configure the target queue and consumer endpoint.
+
+                ```ts
+                import { createQueue } from '@nightx.co/pulsar';
+
+                export const orderQueue = createQueue({
+                    queue: 'order_queue',
+                    type: 'STANDARD',
+                    concurrency: 1,
+                    cycleTickLimit: 10,
+                    maxJobsPerTick: 100_000,
+                    n: 10,
+                    sleep: 10,
+                    profile: 'STANDARD',
+                    pooler: 'interval-driven-pooler',
+                    interventionPolicy: 'inherit',
+                    stateTransitionPolicy: {
+                        enabled: true,
+                        idleTimingProfile: 'RELAXED',
+                    },
+                    consumer: {
+                        type: 'http',
+                        url: 'https://<your-vercel-url>/api/pulsar-consumer',
+                        headers: {},
+                    },
+                });
+                ```
+            </Step>
+
+            <Step>
+                ### Build the Engine Factory and Request Handler (`engine.ts`)
+
+                Wrap `new Pulsar(...)` in `getEngine` so Pulsar only wakes the engine when work exists. Keep `selfRestartIntervalSec` at `60` or higher so overlapping instances do not stall restarts.
+
+                ```ts
+                import { Pulsar, PulsarRuntime } from '@nightx.co/pulsar';
+                import { createPulsarRequestHandler } from '@nightx.co/pulsar/server';
+                import { PulsarLoggerIntegrations } from '@nightx.co/pulsar/integrations';
+                import { orderQueue } from './queue';
+                import { apiKey, instanceId, timeoutSec, unifiedStorage } from './storage';
+
+                const getEngine = (id: string): Pulsar => {
+                    return new Pulsar({
+                        instanceId: id,
+                        apiKey,
+                        runtime: PulsarRuntime.SERVERLESS_VM,
+                        storage: unifiedStorage,
+                        timeoutSec,
+                        queues: [orderQueue],
+                        swarmConfig: {
+                            maxGlobalConcurrency: 100,
+                            globalMaxJobsPerTick: 100_000,
+                        },
+                        engine: {
+                            selfURL: 'https://<your-vercel-url>/api/pulsar-engine',
+                            selfInvocationMethod: 'auto_using_pgnet',
+                            selfInvocationIntervalSec: 5,
+                            selfRestartIntervalSec: 10,
+                            healthCheckIntervalSec: 15,
+                            cycleTickLimit: 1000,
+                            tickConcurrency: 'sequential',
+                        },
+                        integrations: [PulsarLoggerIntegrations],
+                        logger: console,
+                    });
+                }
+
+                export const requestHandler = createPulsarRequestHandler({
+                    getEngine,
+                    instanceId,
+                    unifiedStorage,
+                    apiKey,
+                });
+                ```
+            </Step>
+
+            <Step>
+                ### Serve Requests (`index.ts`) and Reconcile Config
+
+                Use `waitUntil()` from `@vercel/functions` so background work continues after returning the response.
+
+                ```ts
+                import { waitUntil } from '@vercel/functions';
+                import { requestHandler } from './engine';
+
+                // Depending on your Vercel / Next.js version, you may want to explicitly set
+                // the function runtime to Node.js.
+                // - Next.js App Router (page.tsx, layout.tsx, route.ts): use `export const runtime = 'nodejs'`.
+                //   Node.js is already the default, and Edge runtime is deprecated in Next.js 16.3+
+                //   (often best omitted entirely, especially with Cache Components or proxy.ts).
+                // export const runtime = 'nodejs';
+
+                // Depending on your Vercel / Next.js version, you may want to explicitly set
+                // the function runtime to Node.js.
+                // - Warning: `runtime: 'node'` is invalid in Next.js/Vercel and can trigger a build
+                //   or config error; use `'nodejs'` instead.
+                // - Next.js Pages Router (pages/api/...): `export const config = { runtime: 'nodejs' };`
+                // - Standalone Vercel Functions (api/... without Next.js): `'nodejs'` is default, or
+                //   `export const config = { runtime: 'nodejs' };` (avoid mixing with `export const runtime`).
+                
+                export const config = { runtime : 'nodejs' };
+
+                export async function POST(req: Request) {
+                    waitUntil(
+                        (async () => {
+                            await requestHandler.handle(req);
+                        })(),
+                    )
+
+                    return new Response('Success', { status: 200 });
+                }
+                ```
+
+                After deploying, reconcile the configuration:
+
+                ```bash
+                curl -X POST https://<your-vercel-url>/validate_config
+                ```
+
+                Expected response (`200 OK`):
+
+                ```json
+                {
+                    "message": "validate/reconciled"
+                }
+                ```
+            </Step>
+        </Steps>
+    </Tab>
+
+    <Tab value="Engine (Edge)">
+        <Steps>
+            <Step>
+                ### Create the Function
+
+                Create a new TypeScript Vercel Function for the engine instance. Use an instance ID to isolate independent work processes per region or workload.
+            </Step>
+
+            <Step>
+                ### Configure Storage and Runtime Variables (`storage.ts`)
+
+                Set up storage drivers using an HTTP Redis endpoint (if caching) and a transaction pooler connection string for Postgres.
+
+                ```ts
+                import { PostgresDriver, PulsarUnifiedStorage, RedisDriver } from '@nightx.co/pulsar/storage';
+
+                export const MAX_ISOLATE_LIFESPAN_SEC = 148; // Keep 1–2s below runtime wall-clock limit (e.g. 150s)
+                export const instanceId = 'eu-central-1';
+                export const apiKey = process.env.PULSAR_API_KEY ?? '';
+
+                // Must live at module scope so isolate timing persists across requests.
+                export const isolate = new IsolateInstance(MAX_ISOLATE_LIFESPAN_SEC);
+
+                const cacheStorage = new RedisDriver({
+                    protocol: 'http',
+                    url: process.env.UPSTASH_REDIS_REST_URL ?? '',
+                    token: process.env.UPSTASH_REDIS_REST_TOKEN ?? '',
+                });
+
+                const postgresDriver = new PostgresDriver({
+                    connectionString: process.env.DATABASE_POOLER_URL ?? '',
+                    connectionProtocol: 'transactional',
+                });
+
+                export const unifiedStorage = new PulsarUnifiedStorage({
+                    cache: cacheStorage,
+                    db: postgresDriver,
+                    strategy: 'AUTO',
+                });
+                ```
+
+                <Callout type="warn">
+                    Set `timeoutSec` slightly lower than your Vercel function execution timeout so Pulsar can hand off or sustain work before termination. Do not hardcode production API keys or credentials.
+                </Callout>
+            </Step>
+            <Step>
+                ### Define Queues (`queue.ts`)
+
+                Add `queue.ts` next to `storage.ts` and point `consumer.url` at your consumer Edge Function.
+
+                ```ts
+                import { createQueue } from '@nightx.co/pulsar';
+
+                export const orderQueue = createQueue({
+                    queue: 'order_queue',
+                    type: 'STANDARD',
+                    concurrency: 1,
+                    cycleTickLimit: 10,
+                    maxJobsPerTick: 100_000,
+                    n: 10,
+                    sleep: 10,
+                    profile: 'STANDARD',
+                    pooler: 'interval-driven-pooler',
+                    interventionPolicy: 'inherit',
+                    stateTransitionPolicy: {
+                        enabled: true,
+                        idleTimingProfile: 'RELAXED',
+                    },
+                    consumer: {
+                        type: 'http',
+                        url: 'https://<project-ref>.supabase.co/functions/v1/pulsar-consumer-orders',
+                        headers: {
+                            Authorization: `Bearer ${Deno.env.get('SUPABASE_ANON_KEY') ?? ''}`,
+                        }
+                    }
+                });
+                ```
+
+                <Callout type="info">
+                    Targeting AWS Lambda instead of Supabase? Add `X-Amz-Invocation-Type: Event` so Lambda runs asynchronously without blocking the engine.
+                </Callout>
+            </Step>
+            <Step>
+                ### Build the Engine Factory and Request Handler (`engine.ts`)
+
+                Wrap `new Pulsar(...)` in `getEngine` so Pulsar only wakes the engine when work exists. Keep `selfRestartIntervalSec` at `60` or higher so overlapping isolates do not stall restarts.
+
+                ```ts
+                import { Pulsar, PulsarRuntime } from 'npm:@nightx.co/pulsar';
+                import { createPulsarRequestHandler } from 'npm:@nightx.co/pulsar/server';
+                import { PulsarLoggerIntegrations } from 'npm:@nightx.co/pulsar/integrations';
+                import { orderQueue } from './queue.ts';
+                import { apiKey, isolate, unifiedStorage } from './storage.ts';
+
+                const getEngine = (instanceId: string) : Pulsar => {
+                    return new Pulsar({
+                        instanceId,
+                        apiKey,
+                        runtime: PulsarRuntime.V8_ISOLATE,
+                        storage: unifiedStorage,
+                        isolate,
+                        queues: [orderQueue],
+                        swarmConfig: {
+                            maxGlobalConcurrency: 100,
+                            globalMaxJobsPerTick: 100_000,
+                        },
+                        engine: {
+                            selfURL: 'https://<project-ref>.supabase.co/functions/v1/pulsar-edge-1',
+                            selfInvocationMethod: 'auto_using_pgnet',
+                            selfInvocationIntervalSec: 5,
+                            selfRestartIntervalSec: 60,
+                            healthCheckIntervalSec: 15,
+                            cycleTickLimit: 1000,
+                            tickConcurrency: 'sequential',
+                        },
+                        integrations: [PulsarLoggerIntegrations],
+                        logger: console // or custom logger
+                    })
+                }
+
+                export const requestHandler = createPulsarRequestHandler({
+                    getEngine,
+                    instanceId: 'eu-central-1',
+                    unifiedStorage,
+                    isolate,
+                    apiKey,
+                });
+                ```
+            </Step>
+            <Step>
+                ### Serve Requests (`index.ts`) and Reconcile Config
+
+                Pass `requestHandler.handle(req)` into `EdgeRuntime.waitUntil()` so background ticks survive the HTTP response.
+
+                ```ts
+                import { waitUntil } from '@vercel/functions';
+                import { requestHandler } from './engine';
+
+                export async function POST(req: Request) {
+                    waitUntil(
+                        (async () => {
+                            await requestHandler.handle(req);
+                        })(),
+                    )
+
+                    return new Response('Success', { status: 200 });
+                }
+                ```
+
+                After deploying, reconcile the configuration:
+
+                ```bash
+                curl -X POST https://<project-ref>.supabase.co/functions/v1/pulsar-edge-1/validate_config
+                ```
+
+                Expected response (`200 OK`):
+
+                ```json
+                {
+                    "message": "validate/reconciled"
+                }
+                ```
+            </Step>
+        </Steps>
+    </Tab>
+
+    <Tab value="Client (Serverless)">
+        <Steps>
+            <Step>
+                ### Match Storage, Queue, and API Key (`storage.ts`)
+
+                Use the same `apiKey`, `queue`, and storage configuration (including Redis if enabled on the engine) as your Pulsar instance.
+
+                ```ts
+                import {
+                    HttpWorker,
+                    PostgresDriver,
+                    PulsarUnifiedStorage,
+                    RedisDriver
+                } from '@nightx.co/pulsar-client';
+
+                const queue = 'order_queue';
+                const apiKey = process.env.PULSAR_API_KEY ?? '';
+
+                const cacheStorage = new RedisDriver({
+                    protocol: 'http',
+                    url: process.env.UPSTASH_REDIS_REST_URL ?? '',
+                    token: process.env.UPSTASH_REDIS_REST_TOKEN ?? '',
+                });
+
+                const postgresDriver = new PostgresDriver({
+                    connectionString: process.env.DATABASE_POOLER_URL ?? '',
+                    connectionProtocol: 'transactional',
+                });
+
+                const unifiedStorage = new PulsarUnifiedStorage({
+                    cache: cacheStorage,
+                    db: postgresDriver,
+                    strategy: 'AUTO',
+                });
+
+                export const httpWorker = new HttpWorker(queue, {
+                    apiKey,
+                    storage: unifiedStorage,
+                    concurrency: 1,
+                    logger: console,
+                });
+                ```
+
+                <Callout type="info">
+                    Prefer `HttpWorker` on serverless runtimes. Only use `DependentWorker` if storage cannot be initialized on the consumer side and lower throughput is acceptable.
+                </Callout>
+            </Step>
+
+            <Step>
+                ### Handle Incoming Requests (`index.ts`) with `waitUntil`
+
+                Buffer the incoming request body before returning the response so background handling does not race with stream teardown.
+
+                ```ts
+                import { waitUntil } from '@vercel/functions';
+                import { httpWorker } from './storage';
+
+                export async function POST(req: Request) {
+                    const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+                    const buffered = new Request(req.url, {
+                        method: req.method,
+                        headers: req.headers,
+                        body: hasBody ? await req.arrayBuffer() : undefined,
+                    })
+
+                    waitUntil(
+                        httpWorker.handle(buffered, async (job) => {
+                            job.ack(true);
+                        })
+                    )
+
+                    return new Response('Success', { status: 200 });
+                }
+                ```
+            </Step>
+        </Steps>
+    </Tab>
+</Tabs>
+
+## References
+
+- [Vercel Functions: waitUntil](https://vercel.com/changelog/waituntil-is-now-available-for-vercel-functions)
+- [Vercel Functions: Route Segment Config](https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config)
+- [Vercel Functions: NodeJS Runtime](https://vercel.com/docs/functions/configuring-functions/runtime#node.js)
+- [Vercel Functions: Edge Runtime](https://vercel.com/docs/functions/runtimes/edge)
+
+
+## Troubleshooting Checklist
+
+| Symptom | Likely Cause | Fix |
+| --- | --- | --- |
+| Jobs fail to acknowledge | Queue name mismatch | Match `queue` between `queue.ts` and `HttpWorker`. |
+| Connection exhaustion | Direct TCP DB URL | Use the transaction pooler connection string. |
+| No logs sent to log provider | Unawaited log calls or empty `integrations` array | `await` async log calls (the exported logger itself runs synchronously and does not wait on attached promises), and configure a log integration or leave `integrations` empty to fall back to the default console logger. |

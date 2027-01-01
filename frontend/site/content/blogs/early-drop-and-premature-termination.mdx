@@ -1,0 +1,295 @@
+---
+title: "Early drop (Supabase Edge) and premature termination (AWS Lambda)"
+date: 2026-12-10
+description: "Pulsar was cutting runs short on Supabase Edge (early_drop) and AWS Lambda because timers (setTimeout/setInterval) do not keep a serverless invocation alive after the handler returns leaving locks held, leaking teardown into the next warm request and letting the host kill runs before shutdown finished."
+tags: [pulsar, serverless, lambda, supabase-edge, v8-isolate, lifecycle]
+---
+
+All times are Bangladesh time (UTC+6, 12-hour) unless marked UTC.
+
+## Summary
+
+The engine finished its work on timers (`setTimeout` / `setInterval`) after the request handler had already returned. Serverless hosts decide that an invocation is over when the handler's promise settles and nothing else is pending. A timer is not pending work. The host therefore dropped the isolate (Supabase `early_drop`) or froze the container (Lambda), and the engine's remaining work was cut off or resumed inside a later invocation.
+
+The fix has three parts:
+
+1. A lifecycle promise that stays pending from engine start until shutdown completes.
+2. A serverless clock deadline that fires before the platform timeout.
+3. Tracking and bounded waiting for async callbacks during shutdown.
+
+## Context
+
+- The engine runs a tick loop. Between ticks it sleeps on timers owned by `DeferredTickEvaluator` and the scheduler. A clock watchdog (`PulsarClock`) ends the run before the platform limit and triggers `shutdown()`.
+- Lambda timeout: 40s. Supabase isolate budget: about 150s.
+- Both failures reproduced only in production. The local Docker edge runtime and serverless-offline keep the process alive after the response, so they hid the bug.
+
+## Symptoms
+
+| Platform | Symptom |
+| --- | --- |
+| Supabase Edge | `early_drop` while the engine was sleeping between ticks (the case investigated was `Next tick scheduled in 9.83s`). The next tick never ran. |
+| Lambda | The run ended after about 4 s and 1 tick (10 jobs dispatched, the rest never run). `REPORT Duration` was far shorter than the work. |
+| Lambda, next invocation | `[LOCK REJECTED] Active execution lock already held for key: lock:idp`, because the first run never released its lock. |
+| Lambda, next invocation | `PostgresError CONNECTION_ENDED` on the first query of an unrelated request. |
+| Lambda | Lines from an old request id appeared after the next `START`. |
+
+## Evidence
+
+### 1. Old run resumes inside the next invocation (Lambda, 11 Dec, abridged)
+
+Request `87b6b96f` returned early. Request `02abac26` arrived on the same environment.
+
+```text
+9:09:03 PM  [tagged 87b6b96f]  Runtime Level Time Exceeded
+9:09:03 PM  [tagged 87b6b96f]  Ending All Active Ticks
+9:09:03 PM  [tagged 87b6b96f]  Engine Shutdown
+9:09:03 PM  START RequestId: 02abac26
+9:09:04 PM  (IDP) Invoking Self in 5 seconds...        <- old shutdown, tagged with the new request id
+9:09:06 PM  [PostgresDriver] Pool disconnected         <- old shutdown closes the pool
+9:09:06 PM  new request query -> CONNECTION_ENDED
+```
+
+The container was frozen when the handler returned. When the next request thawed it, the old run's overdue watchdog timer fired immediately. The old shutdown then closed the module-level storage pool that the new request was using. Lambda tags log lines with whichever invocation is running, which is why the old work carried the new request id.
+
+### 2. Early return (symptom of the missing lifecycle promise)
+
+The handler returned `Engine Started Successfully` while the engine was still running on timers. `REPORT Duration` covered only the synchronous part, and the lock stayed held.
+
+### 3. Run that never reached shutdown (Lambda, after the lifecycle promise, 12 Dec)
+
+```text
+6:20:04 PM  START
+6:20:05 PM  [Clock] SERVERLESS runtime started with 40 second timeout   <- clock starts 1.26 s after START
+6:20:06 PM  Empty Tick
+6:20:12 PM  Empty Tick
+   ...      (ticks about 6 s apart)
+6:20:42 PM  Empty Tick
+6:20:44 PM  END ... REPORT Duration: 40000.00 ms, Status: timeout
+```
+
+There is no `Engine Shutdown` line and no `Invoking Self`. The clock's deadline (40 s after 6:20:05.9 PM) was later than Lambda's deadline (40 s after 6:20:04.6 PM), so the platform killed the function first.
+
+### 4. After the fixes (Lambda, 13 Dec, 1:14 AM to 1:17 AM)
+
+```text
+Runtime Level Time Exceeded. Ending All Active Ticks
+Engine Shutdown
+Invoking Self in 5 seconds...
+Pool disconnected
+[Handler] lifecycle finished, returning response
+REPORT Duration: 35500.40 ms   (later runs: 34489, 34678, 34581 ms; limit 40000)
+```
+
+Four consecutive runs shut down in order, finished 4.5 to 5.5 s before the limit, and handed off to the next invocation without `[LOCK REJECTED]`.
+
+### 5. Supabase, delayed-job sleep (13 Dec, 7:38 PM)
+
+```text
+7:38:26 PM  Tick Executred. Total Jobs (9)
+7:38:27 PM  [Scheduler] : Next tick scheduled in 9.54s
+7:38:36 PM  Empty Tick Executred)
+7:38:36 PM  Engine Shutdown
+7:38:37 PM  [PostgresDriver] : Pool disconnected.
+```
+
+The in-process sleep completed and the engine shut down normally. A separate run scheduled a 95 s wakeup, and the next invocation arrived 96 s later.
+
+## Root cause
+
+1. **Timers do not keep an invocation alive.** After the handler returned, the engine's only remaining work was timer callbacks. Supabase dropped the isolate as soon as the event loop had no pending promises. Lambda froze the container.
+2. **Module-level state survives between consecutive invocations.** Lambda keeps a warm environment (process, memory, module scope) and freezes and thaws it between requests. Isolation exists between concurrent requests, not between consecutive ones. The engine, storage pool and timers were created at module scope, so a leftover run touched the next request's state.
+3. **The serverless clock had no safety margin.** `PulsarCore` set `safetyBufferMs: 0` for serverless (the isolate branch already subtracts 5 s). The clock starts only after storage connect, fencing and lock acquisition, so its deadline was later than the platform's. Shutdown also takes about 1.2 s, so even an exact deadline was too late.
+
+## Solution
+
+### 1. Lifecycle promise
+
+A promise is created before the engine starts and resolved only after shutdown completes. The handler awaits it in `finally`, so the invocation stays open for the whole run.
+
+`PulsarService.ts`:
+
+```typescript
+private lifecyclePromise : Promise<void> | null = null;
+private resolveLifecycle : (() => void) | null = null;
+
+/** Call right before start()/triggerQueue(). No-op on persistent runtimes. */
+public beginLifecycle() {
+    if (!this.runtimeStrategy.shouldShutdownOnCycleComplete) return;
+    if (this.resolveLifecycle) return;
+
+    // Engine instances are reused across warm invocations: reset per-run state.
+    this.shutdownPromise = null;
+    this.lifecyclePromise = new Promise<void>((resolve) => {
+        this.resolveLifecycle = resolve;
+    });
+}
+
+public releaseLifecycle() {
+    const resolve = this.resolveLifecycle;
+    this.resolveLifecycle = null;
+    resolve?.();
+}
+
+public async shutdown(source : ShutdownSource = 'CYCLE') {
+    this.shutdownPromise ??= this.doShutdown(source).finally(() => this.releaseLifecycle());
+    return this.shutdownPromise;
+}
+
+public async awaitPendingShutdown() {
+    if (this.lifecyclePromise) await this.lifecyclePromise;
+    await PulsarEventBus.drain();
+    if (this.shutdownPromise) await this.shutdownPromise;
+    this.lifecyclePromise = null;
+}
+```
+
+`PulsarRequestHandler.ts`:
+
+```typescript
+engine.beginLifecycle();
+
+if (isEventDriven && targetQueue) {
+    await engine.triggerQueue(targetQueue);
+}
+else {
+    await engine.start();
+}
+
+return { message: "Engine Started Successfully", status: 200 }
+}
+catch (err) {
+    engine.releaseLifecycle();   // start failed before shutdown could resolve it
+    // ...existing error handling...
+    throw err;
+}
+finally {
+    await engine.awaitPendingShutdown();
+    console.log(`[Handler] lifecycle finished, returning response`);
+}
+```
+
+Notes:
+
+- `shutdown()` is idempotent through `??=`. `shutdownPromise` is reset in `beginLifecycle`, otherwise a reused engine would skip `doShutdown` on later runs.
+- The lifecycle applies only where `shouldShutdownOnCycleComplete` is true (isolate and serverless). On a persistent runtime the promise would never resolve.
+- A `return` inside `try` sends nothing until `finally` finishes, so the response (and the host's "done" signal) comes after shutdown.
+
+### 2. Serverless clock safety buffer
+
+```typescript
+const SERVERLESS_SHUTDOWN_RESERVE_MS = 8000;
+
+this.clock = new PulsarClock({
+    maxExecutionBudgetSec,
+    safetyBufferMs: config.raw.runtime === PulsarRuntime.SERVERLESS_VM
+        ? SERVERLESS_SHUTDOWN_RESERVE_MS
+        : 0,
+    maxTrackHistory : 500,
+    enabled : true
+})
+```
+
+The 8 s covers clock-start lag (up to about 2.2 s on a cold start), 1 s watchdog granularity, about 1.2 s of shutdown time, and margin. No second deadline timer is needed: the existing watchdog fires early enough once it has a buffer.
+
+### 3. Timers cleared in shutdown
+
+`doShutdown` stops the watchdog, clears deferred timers and shuts down the tick controller before `storage.disconnect()`. A live interval would otherwise freeze with the container and fire in the next invocation.
+
+## Hardening added afterwards
+
+A review comment pointed out that `scheduleNext` does not await `onFutureSchedule`, so `claimWakeup` or a self-invocation could race the storage disconnect.
+
+### Track scheduler callbacks
+
+```typescript
+protected pendingPromiseCallbacks = new Set<Promise<unknown>>();
+
+protected trackPromiseCallback(fn : () => Promise<unknown> | void) {
+    if (this.runtimeContext.isShuttingDown) return;
+
+    const p : Promise<unknown> = Promise.resolve()
+        .then(() => fn())
+        .catch((err) => this.logger.error(`[Runtime] : Tracked callback failed.`, err))
+        .finally(() => this.pendingPromiseCallbacks.delete(p));
+
+    this.pendingPromiseCallbacks.add(p);
+}
+
+protected async resolvePromiseCallbacks() {
+    while (this.pendingPromiseCallbacks.size > 0) {
+        await Promise.allSettled(Array.from(this.pendingPromiseCallbacks));
+    }
+}
+```
+
+Rule: a tracked callback must never itself await `shutdown()`, `awaitPendingShutdown()` or `drain()`, otherwise shutdown deadlocks on the callback that triggered it. Today the callback ends by emitting `tick:cycle-completed` and returns, and `PulsarEventBus.emit` only tracks handler promises instead of awaiting them.
+
+### Split timer clearing from promise awaiting
+
+`endTick` is synchronous, so it calls a synchronous method. `shutdown` does the awaiting.
+
+```typescript
+// runtime
+abstract clearTimers(queue? : string) : void;
+public async awaitPendingCallbacks() { await this.resolvePromiseCallbacks(); }
+
+// TickController.endTick
+this.runtimeStrategy.clearTimers(queue);
+```
+
+### Shutdown order and bounded waits
+
+```typescript
+public async shutdown(drainTimeoutMs = 10_000) {
+    this.shuttingDown = true;
+    this.logger.log(`[TickController] : Ending all queues tick process due to shutdown event.`);
+
+    for (const [queue] of this.tickState.entries()) this.endTick(queue);
+
+    if (this.inFlightTicks.size > 0) {
+        const pendingTicks = Array.from(this.inFlightTicks);
+        await this.withTimeout(Promise.allSettled(pendingTicks), drainTimeoutMs, `${pendingTicks.length} in-flight tick(s)`);
+    }
+
+    // a tick that finished during the drain may have armed new timers
+    for (const [queue] of this.tickState.entries()) this.scheduler.cancel(queue);
+    this.runtimeStrategy.clearTimers();
+
+    await this.withTimeout(this.runtimeStrategy.awaitPendingCallbacks(), 3_000, 'scheduler callbacks');
+}
+
+private async withTimeout(work : Promise<unknown>, ms : number, label : string) {
+    let timer : ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+            this.logger.warn(`[TickController] : Timed out after ${ms}ms waiting for ${label}.`);
+            resolve();
+        }, ms);
+    });
+
+    try {
+        await Promise.race([
+            work.then(() => undefined, (err) => this.logger.error(`[TickController] : ${label} failed.`, err)),
+            timeout
+        ]);
+    }
+    finally {
+        clearTimeout(timer);   // an uncleared timer freezes with the container and fires later
+    }
+}
+```
+
+Reasons for the structure:
+
+- The in-flight ticks drain first, because a finishing tick can still call `scheduleTick` and register a new callback.
+- The purge and drain must not be started before they are awaited. A promise created early can finish its snapshot before late callbacks register, and it can reject with no handler attached.
+- Every wait needs a bound, because the handler now awaits the lifecycle. An unbounded wait hangs until the platform timeout.
+
+## Verification
+
+| Scenario | Platform | Result |
+| --- | --- | --- |
+| 4 consecutive runs against the 40 s limit | Lambda | All shut down in order, 34.5 to 35.5 s each, handed off without lock errors |
+| 200 jobs, 10 ticks per run | Supabase | All jobs processed, clean shutdown per run, warm isolate reused without stale pool errors |
+| In-process sleep (`Next tick scheduled in 9.54s`) | Supabase | Tick fired after the sleep, no `early_drop` |
+| 95 s wakeup | Supabase | Next invocation arrived about 96 s later, duplicate wakeup skipped by `claimWakeup` |

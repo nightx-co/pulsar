@@ -183,6 +183,7 @@ export class Pulsar<R extends PulsarRuntimeType = PulsarRuntimeType> extends Pul
         // a window for an unrelated request to win the lock first.
         if (!continuationScheduled) {
             await this.releaseExecutionLock(this.lockKey, this.currentExecutionId);
+            await this.storage.ops.resetDispatchLockWindow();
         }
 
         await this.storage.ops.unsubscribeAllDatabaseEvents();

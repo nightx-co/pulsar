@@ -1,0 +1,191 @@
+---
+title: Logger
+description: Wire Pulsar engine output into external log sinks and manage delivery trade-offs.
+---
+
+Use the logger integration when you want engine events shipped to an external observability stack such as Better Stack, Datadog, Grafana Loki, or an OpenTelemetry collector instead of relying solely on raw runtime output.
+
+## Integration contract
+
+Connecting Pulsar to a log backend involves two pieces:
+
+- **Provider registration:** Add the logger integration to your engine's `integrations` array so runtime messages are routed through your adapter.
+- **Level handlers:** Supply a `logger` object with `log`, `warn`, `error`, and `debug` entry points. Pulsar calls these automatically whenever the engine emits a message.
+
+The integration and its types are imported from the package entry points:
+
+```ts
+import { Pulsar } from "@nightx.co/pulsar";
+import { PulsarLoggerIntegrations } from "@nightx.co/pulsar/integrations";
+import type { ILogger } from "@nightx.co/pulsar";
+```
+
+`PulsarLoggerIntegrations` registers your logger with the engine. `ILogger` describes the shape your custom logger must implement.
+
+## Direct HTTP forwarding
+
+Direct forwarding works well for edge and serverless deployments where running a sidecar agent is impractical.
+
+Define a shipper that accepts a normalized level, message, and optional context. Then wrap it in a logger object that Pulsar can consume:
+
+```ts
+import { Pulsar } from "@nightx.co/pulsar";
+import { PulsarLoggerIntegrations } from "@nightx.co/pulsar/integrations";
+import type { ILogger } from "@nightx.co/pulsar";
+
+type Shipper = (
+    level: "debug" | "info" | "warn" | "error",
+    msg: string,
+    ctx?: unknown
+) => Promise<void>;
+
+export function createHttpLogger(ship: Shipper): ILogger {
+    return {
+        debug: (msg, ctx) => ship("debug", msg, ctx),
+        log: (msg, ctx) => ship("info", msg, ctx),
+        warn: (msg, ctx) => ship("warn", msg, ctx),
+        error: (msg, ctx) => ship("error", msg, ctx),
+    }
+}
+```
+
+The shipper reads its endpoint and token from the environment, normalizes the payload, and degrades to console output when credentials are absent:
+
+```ts
+const LOG_ENDPOINT = process.env.LOG_ENDPOINT;
+const LOG_TOKEN = process.env.LOG_TOKEN;
+
+const ship: Shipper = async (level, msg, ctx) => {
+    if (!LOG_ENDPOINT || !LOG_TOKEN) {
+        console.log(`[${level.toUpperCase()}] ${msg}`, ctx);
+        return;
+    }
+
+    const payload = {
+        timestamp: new Date().toISOString(),
+        level,
+        message: msg,
+        context: ctx,
+        service: "pulsar-engine",
+        environment: process.env.NODE_ENV,
+    }
+
+    await fetch(LOG_ENDPOINT, {
+        method: "POST",
+        headers: {
+            "Authorization": `Bearer ${LOG_TOKEN}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+    }).catch((err) => console.error("Log shipping failed:", err));
+}
+```
+
+Pass the resulting logger to the engine alongside the integration:
+
+```ts
+const engine = new Pulsar({
+    ...others,
+    integrations: [PulsarLoggerIntegrations],
+    logger: createHttpLogger(ship),
+})
+```
+
+## Batched class adapter
+
+Use a class adapter when traffic is bursty or you need lifecycle control, such as redacting secrets, deduplicating noisy errors, or flushing before shutdown.
+
+Implement the `ILogger` interface and buffer entries until a threshold or an explicit flush:
+
+```ts
+import type { ILogger } from "@nightx.co/pulsar";
+
+export interface LogSink {
+    write(entry: { level: string; msg: string; fields: unknown[] }): void;
+    flush?(): Promise<void>;
+}
+
+export class MyCustomLogger implements ILogger {
+    private queue: Array<{ level: string; msg: string; fields: unknown[] }> = [];
+    private flushing = false;
+
+    constructor(
+        private readonly sink: LogSink,
+        private readonly batchSize = 100
+    ) {}
+
+    log(msg: string, ...fields: unknown[]) {
+        this.push("info", msg, fields);
+    }
+
+    warn(msg: string, ...fields: unknown[]) {
+        this.push("warn", msg, fields);
+    }
+
+    error(msg: string, ...fields: unknown[]) {
+        this.push("error", msg, fields);
+    }
+
+    debug(msg: string, ...fields: unknown[]) {
+        this.push("debug", msg, fields);
+    }
+
+    async flush(): Promise<void> {
+        if (this.flushing || this.queue.length === 0) return;
+
+        this.flushing = true;
+        const batch = this.queue.splice(0);
+
+        for (const entry of batch) {
+            this.sink.write(entry);
+        }
+
+        await this.sink.flush?.();
+        this.flushing = false;
+    }
+
+    private push(level: string, msg: string, fields: unknown[]) {
+        this.queue.push({ level, msg, fields });
+
+        if (this.queue.length >= this.batchSize) {
+            void this.flush();
+        }
+    }
+}
+```
+
+Wire the adapter into the engine and flush it during shutdown:
+
+```ts
+import { Pulsar } from "@nightx.co/pulsar";
+import { PulsarLoggerIntegrations } from "@nightx.co/pulsar/integrations";
+
+const logger = new MyCustomLogger(mySink);
+
+const engine = new Pulsar({
+    ...others,
+    integrations: [PulsarLoggerIntegrations],
+    logger,
+});
+
+process.on("SIGTERM", async () => {
+    await logger.flush();
+    process.exit(0);
+});
+```
+
+The sink receives each entry through `write`. Implement `flush` on the sink when the destination supports batched requests.
+
+## Choosing a pattern
+
+| Pattern | Use when |
+| --- | --- |
+| Direct HTTP forwarding | You need a small dependency footprint and can tolerate per-message requests |
+| Batched class adapter | You need buffering, redaction, deduplication, or shutdown flushing |
+
+## Operational caveats
+
+- **Fire-and-forget dispatch:** Engine log calls do not wait on outbound network promises. Treat remote shipping as best effort unless your runtime lets you flush pending queues before exit.
+- **Empty or omitted integrations:** Leaving the integration list empty falls back to default runtime output. Verify your wiring in staging before assuming logs reach your vendor.
+- **Fatal incidents:** Do not treat log hooks as a substitute for dedicated error reporting on unhandled crashes or aborted invocations.
+- **Credential handling:** Read tokens from environment variables and fail over to console output when they are missing, rather than throwing during startup.

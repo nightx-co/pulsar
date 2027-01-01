@@ -1,5 +1,3 @@
--- Old signature took p_now from the app; drop it so nobody can call it by accident.
-DROP FUNCTION IF EXISTS pulsar.register_workers(VARCHAR, VARCHAR, INT, INT, BIGINT, BIGINT, VARCHAR[]);
 DROP FUNCTION IF EXISTS pulsar.register_workers(VARCHAR, VARCHAR, INT, INT, BIGINT, VARCHAR[]);
 
 CREATE OR REPLACE FUNCTION pulsar.register_workers (
