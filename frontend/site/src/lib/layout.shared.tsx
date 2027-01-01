@@ -6,47 +6,19 @@ export function baseOptions(): BaseLayoutProps {
         nav: {
             title: appName,
         },
-        githubUrl: `https://github.com/${gitConfig.user}/${gitConfig.repo}`,
+        githubUrl: `https://github.com/nightx-co/pulsar`,
         links: [
             {
-                text: 'Documentation',
-                url: '/docs/getting-started/introduction',
-                active: 'nested-url', // Keeps link active when under /docs/*
-            },
-            {
                 text: 'GitHub',
-                url: 'https://github.com',
+                url: 'https://github.com/nightx-co/pulsar',
                 external: true,
             },
-            // 3. Dropdown menu link
             {
-                text: 'Resources',
-                type: 'menu',
-                items: [
-                {
-                    text: 'Blog',
-                    description: 'Read our latest posts',
-                    url: '/blog',
-                },
-                {
-                    text: 'Changelog',
-                    description: 'See recent updates',
-                    url: '/changelog',
-                },
-                ],
+                text: 'Blogs',
+                url: '/blogs',
+                // active: 'nested-url',
+                external: true,
             },
-            // 4. Custom JSX component (e.g., custom button or icon link)
-            {
-                type: 'custom',
-                children: (
-                <a
-                    href="/contact"
-                    className="rounded-full bg-primary px-3 py-1 text-xs text-primary-foreground font-medium"
-                >
-                    Contact
-                </a>
-                ),
-            }
         ],
         
     }

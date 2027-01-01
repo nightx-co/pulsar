@@ -11,19 +11,31 @@ BEGIN;
 DO $$
 DECLARE
     v_installed_version TEXT;
+    v_installed_parts INT[];
+    v_required_parts  INT[] := ARRAY[1, 6, 4];
 BEGIN
-    -- Ensure pg_cron extension exists
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+    CREATE EXTENSION IF NOT EXISTS pg_net;
+    CREATE EXTENSION IF NOT EXISTS pgmq;
+
     IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
         RAISE EXCEPTION 'Prerequisite Failed: "pg_cron" extension is not installed.';
     END IF;
 
-    -- Fetch installed version
     SELECT extversion INTO v_installed_version
     FROM pg_extension
     WHERE extname = 'pg_cron';
 
-    -- Enforce minimum version 1.6.4
-    IF v_installed_version < '1.6.4' THEN
+    SELECT ARRAY(
+        SELECT COALESCE(NULLIF(regexp_replace(part, '[^0-9].*$', ''), '')::INT, 0)
+        FROM unnest(string_to_array(COALESCE(v_installed_version, '0'), '.')) AS part
+    ) INTO v_installed_parts;
+
+    WHILE array_length(v_installed_parts, 1) < array_length(v_required_parts, 1) LOOP
+        v_installed_parts := array_append(v_installed_parts, 0);
+    END LOOP;
+
+    IF v_installed_parts < v_required_parts THEN
         RAISE EXCEPTION 'Prerequisite Failed: "pg_cron" version must be >= 1.6.4 (Currently installed: %). Aborting installation.', v_installed_version;
     END IF;
 END $$;
